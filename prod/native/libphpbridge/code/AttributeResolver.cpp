@@ -127,7 +127,7 @@ AttributeArgEvaluator::~AttributeArgEvaluator() {
 }
 
 void AttributeArgEvaluator::captureAndClearPending() {
-    for (int i = 0; EG(exception) && i < maxChainedDiscards; ++i) {
+    for (int i = 0; EG(exception) && !isExceptionMarker(EG(exception)) && i < maxChainedDiscards; ++i) {
         zend_object *pending = EG(exception);
 
         if (zend_is_unwind_exit(pending)) {
@@ -146,22 +146,21 @@ void AttributeArgEvaluator::captureAndClearPending() {
         }
 
         EG(exception) = nullptr;
-#if PHP_VERSION_ID < 80600
-        EG(prev_exception) = nullptr;
-#endif
         // may run a userland __destruct which can set EG(exception) again - handled by the loop
         OBJ_RELEASE(pending);
     }
+    // what an exception thrown over another one kept in prev_exception (PHP < 8.6) is dropped with them
+    releaseAndClearPrevException();
 
     if (EG(exception)) {
         // destructor chain longer than the limit: drop the rest. Not with zend_clear_exception(), it would move the opline
         // of the observed frame.
         zend_object *rest = EG(exception);
         EG(exception) = nullptr;
-#if PHP_VERSION_ID < 80600
-        EG(prev_exception) = nullptr;
-#endif
-        OBJ_RELEASE(rest);
+        if (!isExceptionMarker(rest)) {
+            OBJ_RELEASE(rest);
+        }
+        releaseAndClearPrevException();
     }
 }
 

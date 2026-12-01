@@ -8,7 +8,8 @@ To synchronize, compare `ext/tests` from that commit onwards and update the comm
   is the unscoped `OpenTelemetry\API\Instrumentation\WithSpanHandler`.
 - `ext_hooks/` - generic `hook()` tests (`hook()` is `\OpenTelemetry\Distro\hook()` here).
 
-Tests marked `--XFAIL--` document behaviour where distro differs from the extension; the reason is the XFAIL text.
+Tests marked `--XFAIL--` document behaviour where distro differs from the extension, or a known limitation that the extension has too
+(the reason is the XFAIL text).
 When a gap is fixed the test starts to "pass unexpectedly" - remove the XFAIL section then.
 
 Not ported (extension-specific): conflicts_*, minfo_*, ini_set, disable_*, validate_hook_functions_on, hook_disabled_extension,

@@ -1,5 +1,5 @@
 --TEST--
-Pre hook returns a named key of a parameter the caller did not pass, the parameter keeps its default
+Pre hook returns a named key of a parameter the caller did not pass, the argument is added (as with the index of the parameter)
 --INI--
 extension=/otel/opentelemetry_php_distro.so
 opentelemetry_distro.bootstrap_php_part_file={PWD}/../includes/bootstrap_mock.inc
@@ -17,9 +17,9 @@ echo "done\n";
 ?>
 --EXPECT--
 string(1) "a"
-NULL
-int(1)
+string(10) "xxxxxxxxxx"
+int(2)
 string(1) "a"
-NULL
-int(1)
+string(10) "xxxxxxxxxx"
+int(2)
 done

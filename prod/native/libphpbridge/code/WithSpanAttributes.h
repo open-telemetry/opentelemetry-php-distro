@@ -37,6 +37,9 @@ struct WithSpanMetadata {
     mutable bool evaluationStopped = false;
     /// Set once an evaluation failure was reported for this function, to not repeat it on every call.
     mutable bool evalFailureReported = false;
+    /// Set once an exception of WithSpanHandler::pre() (post()) was logged for this function, the next ones are not.
+    mutable bool handlerPreFailureReported = false;
+    mutable bool handlerPostFailureReported = false;
 };
 
 /// Returns true if the function/method (or the same method of an implemented interface) has the #[WithSpan] attribute.

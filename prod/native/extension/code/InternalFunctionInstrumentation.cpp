@@ -23,6 +23,7 @@
 
 #include <array>
 #include <algorithm>
+#include <limits>
 #include <optional>
 
 namespace opentelemetry::php {
@@ -72,7 +73,31 @@ static void reportAttributeEvaluationFailure(AttributeArgEvaluator const &evalua
     }
 
     auto [cls, fn] = getClassAndFunctionName(execute_data);
-    ELOGF_WARNING(OTEL_GL(logger_), INSTRUMENTATION, "#[WithSpan]/#[SpanAttribute] argument evaluation failed for " PRsv "::" PRsv ": %s", PRsvArg(cls), PRsvArg(fn), evaluator.failure()->message.c_str());
+    ELOGF_WARNING(OTEL_GL(logger_), INSTRUMENTATION, "#[WithSpan]/#[SpanAttribute] argument evaluation failed for " PRsv "%s" PRsv ": %s", PRsvArg(cls), cls.empty() ? "" : "::", PRsvArg(fn), evaluator.failure()->message.c_str());
+}
+
+/// An exception of WithSpanHandler::pre() or ::post() is logged the first time for a function (in a request), the
+/// next ones are dropped without a word: the handler that fails once keeps failing (the class is not there, a bug), and
+/// a line per call of a hot function would flood the log. Something that is not an exception (exit()) stays pending.
+static void handleWithSpanHandlerException(zend_execute_data *execute_data, bool isPre) {
+    zend_object *exception = EG(exception);
+    if (!exception || isExceptionMarker(exception) || !instanceof_function(exception->ce, zend_ce_throwable)) {
+        return;
+    }
+
+    // the entry is only looked up when something failed
+    auto meta = AttrHooksStorage::getInstance().find(execute_data->func);
+    bool dummy = false;
+    bool &reported = meta ? (isPre ? meta->handlerPreFailureReported : meta->handlerPostFailureReported) : dummy;
+    if (meta && reported) {
+        EG(exception) = nullptr;
+        OBJ_RELEASE(exception);
+        return;
+    }
+    if (meta) {
+        reported = true;
+    }
+    handleAndReleaseHookException(exception);
 }
 
 /// Calls WithSpanHandler::pre(target, params, class, function, filename, lineno, span_args, attributes)
@@ -126,7 +151,7 @@ static void callWithSpanHandlerPre(zend_execute_data *execute_data, WithSpanMeta
     try {
         AutomaticExceptionStateRestorer restorer;
         callMethod(nullptr, handlerName, params[0].get(), static_cast<int32_t>(params.size()), rv.get(), false);
-        handleAndReleaseHookException(EG(exception));
+        handleWithSpanHandlerException(execute_data, true);
     } catch (std::exception const &e) {
         ELOGF_CRITICAL(OTEL_GL(logger_), INSTRUMENTATION, "callWithSpanHandlerPre exception: %s", e.what());
     }
@@ -156,14 +181,14 @@ static void callWithSpanHandlerPost(zend_execute_data *execute_data, zval *retva
         // not accept a pending exception)
         AutomaticExceptionStateRestorer restorer{PendingExit::keep};
         callMethod(nullptr, handlerName, params[0].get(), static_cast<int32_t>(params.size()), rv.get(), false);
-        handleAndReleaseHookException(EG(exception));
+        handleWithSpanHandlerException(execute_data, false);
     } catch (std::exception const &e) {
         ELOGF_CRITICAL(OTEL_GL(logger_), INSTRUMENTATION, "callWithSpanHandlerPost exception: %s", e.what());
     }
 }
 
 void handleAndReleaseHookException(zend_object *exception) {
-    if (!exception || !instanceof_function(exception->ce, zend_ce_throwable)) {
+    if (!exception || isExceptionMarker(exception) || !instanceof_function(exception->ce, zend_ce_throwable)) {
         return;
     }
 
@@ -232,19 +257,47 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
         return ZEND_CALL_VAR_NUM(execute_data, func->op_array.last_var + func->op_array.T) + (index - declaredArgs);
     };
 
+    // does the parameter for the argument with this index have to be a reference (the variadic parameter counts for the rest)
+    auto takesByReference = [&](uint32_t index) -> bool {
+        zend_function const *fn = execute_data->func;
+        if (index < fn->common.num_args) {
+            return ZEND_ARG_SEND_MODE(&fn->common.arg_info[index]) == ZEND_SEND_BY_REF;
+        }
+        if (fn->common.fn_flags & ZEND_ACC_VARIADIC) {
+            return ZEND_ARG_SEND_MODE(&fn->common.arg_info[fn->common.num_args]) == ZEND_SEND_BY_REF;
+        }
+        return false;
+    };
+
     ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing declaredArgs: %d initialCallNumArgs: %d", declaredArgs, initialCallNumArgs);
 
-    // arguments are added only for positional keys, without one the call keeps the arguments it had
-    bool hasPositionalKey = false;
-    uint32_t highestArgIdx = 0;
+    // The call gets as many arguments as the highest index in the returned array needs, for a named key it is the index of the
+    // parameter (as in opentelemetry-php-instrumentation), a name of no parameter is ignored. Without any such key the call keeps the
+    // arguments it had.
+    bool hasIndex = false;
+    zend_ulong highestArgIdx = 0;
     ZEND_HASH_FOREACH_KEY_VAL(Z_ARR_P(returnValue.get()), argIndex, argStrKey, argValue) {
-        if (!argStrKey) {
-            hasPositionalKey = true;
-            highestArgIdx = std::max(highestArgIdx, (uint32_t)argIndex);
+        zend_ulong index = argIndex;
+        if (argStrKey) {
+            try {
+                index = getFunctionArgumentIndex(argStrKey, func);
+            } catch (std::exception const &) {
+                continue;
+            }
         }
+        // a key that a call cannot hold (negative ones included) is not an argument, the others are still applied
+        if (index >= std::numeric_limits<uint32_t>::max()) {
+            // a hook that keeps returning it would fill the log: the first one is a warning, the next ones are for debugging
+            static bool warnedAboutKey = false;
+            ELOGF(OTEL_GL(logger_), warnedAboutKey ? LogLevel::logLevel_debug : LogLevel::logLevel_warning, INSTRUMENTATION, "argsPostProcessing: ignoring the key %ld of the arguments returned by the pre hook, it is not a valid argument index", static_cast<long>(index));
+            warnedAboutKey = true;
+            continue;
+        }
+        hasIndex = true;
+        highestArgIdx = std::max(highestArgIdx, index);
     } ZEND_HASH_FOREACH_END();
 
-    uint32_t newCallNumArgs = hasPositionalKey ? std::max(initialCallNumArgs, highestArgIdx + 1) : initialCallNumArgs;
+    uint32_t newCallNumArgs = hasIndex ? std::max(initialCallNumArgs, static_cast<uint32_t>(highestArgIdx) + 1) : initialCallNumArgs;
     bool mayHaveUndef = false;
 
     if (newCallNumArgs > initialCallNumArgs) {
@@ -253,7 +306,7 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
         uint32_t reservedAfter = isInternal ? newCallNumArgs : std::max(newCallNumArgs, declaredArgs);
         uint32_t slotsToAdd = reservedAfter - reservedBefore;
 
-        ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing highestArgIdx: %d slotsToAdd: %d vm_stack free: %zu", highestArgIdx, slotsToAdd, static_cast<size_t>(EG(vm_stack_end) - EG(vm_stack_top)));
+        ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing highestArgIdx: %lu slotsToAdd: %d vm_stack free: %zu", static_cast<unsigned long>(highestArgIdx), slotsToAdd, static_cast<size_t>(EG(vm_stack_end) - EG(vm_stack_top)));
 
         // Growing the frame, by moving the top of the VM stack, is only possible for a frame that lives on the current page
         // of the VM stack: it is then the call that is being executed, so nothing is allocated above it. A generator
@@ -272,8 +325,11 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
         if (slotsToAdd > 0 && (!canGrowFrame || newFrameEnd >= EG(vm_stack_end))) {
             // The frame is the last one on the stack; growing it past the end of the page would mean moving it.
             // Arguments that need no new slot (replaced ones, skipped declared parameters) are still applied.
-            // a generator comes here on every resume
-            ELOGF(OTEL_GL(logger_), (func->common.fn_flags & ZEND_ACC_GENERATOR) ? LogLevel::logLevel_debug : LogLevel::logLevel_warning, INSTRUMENTATION, "argsPostProcessing: cannot add %d arguments to the frame (not enough room left in the stack page or the frame cannot grow), ignoring arguments beyond the existing slots", slotsToAdd);
+            // a generator comes here on every resume, and a hot function on every call: a warning only the first time
+            static bool warnedAboutRoom = false;
+            const bool quiet = (func->common.fn_flags & ZEND_ACC_GENERATOR) || warnedAboutRoom;
+            warnedAboutRoom = warnedAboutRoom || !(func->common.fn_flags & ZEND_ACC_GENERATOR);
+            ELOGF(OTEL_GL(logger_), quiet ? LogLevel::logLevel_debug : LogLevel::logLevel_warning, INSTRUMENTATION, "argsPostProcessing: cannot add %d arguments to the frame (not enough room left in the stack page or the frame cannot grow), ignoring arguments beyond the existing slots", slotsToAdd);
             newCallNumArgs = isInternal ? initialCallNumArgs : std::max(initialCallNumArgs, std::min(newCallNumArgs, declaredArgs));
             slotsToAdd = 0;
         }
@@ -313,11 +369,11 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
             try {
                 argIndex = getFunctionArgumentIndex(argStrKey, execute_data->func);
             } catch (std::exception const &e) {
-                ELOGF_WARNING(OTEL_GL(logger_), INSTRUMENTATION, "postProcessing argument index not found for: '%s'", ZSTR_VAL(argStrKey));
+                ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "postProcessing argument index not found for: '%s'", ZSTR_VAL(argStrKey));
                 continue;
             }
         }
-        ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing idx: %d", argIndex);
+        ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing idx: %lu", static_cast<unsigned long>(argIndex));
 
         if (argIndex >= newCallNumArgs) {
             // There was no room for it, or it is a named argument of a parameter the call did not pass: the function would
@@ -325,9 +381,37 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
             continue;
         }
         zval *target = slotFor(argIndex);
-        //TODO consider refs
-        zval_ptr_dtor(target);
-        ZVAL_COPY(target, argValue);
+        zval value;
+        ZVAL_COPY(&value, argValue);
+
+        if (argIndex < initialCallNumArgs && Z_ISREF_P(target)) {
+            // An argument passed by reference: its slot holds the reference that the variable of the caller shares. Replacing the
+            // slot with the value would break that link (the caller does not see what the function writes, and an internal function
+            // that writes to the argument fails), so the value is assigned through the reference.
+            zend_reference *ref = Z_REF_P(target);
+            if (ZEND_REF_HAS_TYPE_SOURCES(ref)) {
+                // a typed property or variable is behind it, it would have to be checked against the type
+                ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing: not replacing the argument %lu, it is a reference to a typed property", static_cast<unsigned long>(argIndex));
+                zval_ptr_dtor(&value);
+                continue;
+            }
+            // as zend_assign_to_variable() does: the new value is in place when the destructor of the old one runs
+            zval previous;
+            ZVAL_COPY_VALUE(&previous, &ref->val);
+            ZVAL_COPY_VALUE(&ref->val, &value);
+            zval_ptr_dtor(&previous);
+            continue;
+        }
+
+        zval previousValue;
+        ZVAL_COPY_VALUE(&previousValue, target);
+        if (argIndex >= initialCallNumArgs && takesByReference(argIndex)) {
+            // an argument the caller did not pass, for a parameter that has to be a reference
+            ZVAL_NEW_REF(target, &value);
+        } else {
+            ZVAL_COPY_VALUE(target, &value);
+        }
+        zval_ptr_dtor(&previousValue);
     } ZEND_HASH_FOREACH_END();
 
     if (mayHaveUndef) {
@@ -344,9 +428,26 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
         zend_execute_data *currentFrame = EG(current_execute_data);
         zend_execute_data *callerFrame = currentFrame->prev_execute_data;
         // Without a caller (a shutdown function, a destructor at shutdown: called from C) the fake frame of the engine would
-        // be its own predecessor and building an exception would walk it for ever. There is nobody to evaluate the
-        // defaults for, so they are not.
+        // be its own predecessor and building an exception would walk it for ever, so the engine is not asked to evaluate the
+        // defaults. A literal default needs no evaluation: it is copied from the RECV_INIT of the parameter, as the engine would.
+        // What is left (a constant expression, a parameter without a default) becomes null below.
         bool failed = true;
+        if (!callerFrame && !isInternal) {
+            for (uint32_t idx = 0; idx < handledArgs; ++idx) {
+                zval *arg = slotFor(idx);
+                if (!Z_ISUNDEF_P(arg)) {
+                    continue;
+                }
+                const zend_op *recv = &func->op_array.opcodes[idx];
+                if (recv->opcode != ZEND_RECV_INIT) {
+                    continue;
+                }
+                zval *defaultValue = RT_CONSTANT(recv, recv->op2);
+                if (Z_TYPE_P(defaultValue) != IS_CONSTANT_AST) {
+                    ZVAL_COPY(arg, defaultValue);
+                }
+            }
+        }
         if (callerFrame) {
             const zend_op *callerOpline = callerFrame->opline;
             const zend_op *opLineBeforeException = EG(opline_before_exception);
@@ -371,10 +472,8 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
                     ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing: evaluating the default of a skipped parameter failed: %s", exceptionToString(thrown).c_str());
                 }
                 EG(exception) = nullptr;
-#if PHP_VERSION_ID < 80600
-                EG(prev_exception) = nullptr;
-#endif
                 OBJ_RELEASE(thrown);
+                releaseAndClearPrevException();
                 failed = true;
             }
             callerFrame->opline = callerOpline;

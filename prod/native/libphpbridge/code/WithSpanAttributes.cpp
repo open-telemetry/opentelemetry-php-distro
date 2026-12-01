@@ -81,7 +81,9 @@ void addAttributeValue(zval *out, std::string const &key, zval *value) {
     }
     zval copy;
     ZVAL_COPY(&copy, value);
-    zend_symtable_str_update(Z_ARR_P(out), key.c_str(), key.length(), &copy);
+    // The key stays the string that the attribute gave, a numeric one is not turned into an integer (as in
+    // opentelemetry-php-instrumentation): a handler that passes it to a function with a string parameter works under strict_types.
+    zend_hash_str_update(Z_ARR_P(out), key.c_str(), key.length(), &copy);
 }
 
 /// The zval of the call argument with 0-based index `index`. Arguments beyond the declared parameters of a user

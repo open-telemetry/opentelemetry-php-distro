@@ -48,6 +48,9 @@ public:
     // Returns nullptr if not found. The caller keeps the metadata alive while it uses it, even if the entry is
     // replaced or erased meanwhile (evaluating attribute arguments can run userland code that calls other functions).
     std::shared_ptr<const WithSpanMetadata> find(const zend_function *func) const {
+        if (storage_.empty()) {
+            return nullptr; // attribute hooks are off (the default), or no function has the attribute
+        }
         auto it = storage_.find(keyOf(func));
         if (it == storage_.end()) {
             return nullptr;
@@ -57,7 +60,7 @@ public:
 
     // For the callers that only need to know, it does not touch the reference count.
     bool contains(const zend_function *func) const {
-        return storage_.find(keyOf(func)) != storage_.end();
+        return !storage_.empty() && storage_.find(keyOf(func)) != storage_.end();
     }
 
     // Always overwrites any existing entry for this function, it can only be a stale one.
