@@ -382,7 +382,8 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
         }
         zval *target = slotFor(argIndex);
         zval value;
-        ZVAL_COPY(&value, argValue);
+        // a reference left in the array by the hook (foreach by reference) must not end up inside a reference or a slot
+        ZVAL_COPY_DEREF(&value, argValue);
 
         if (argIndex < initialCallNumArgs && Z_ISREF_P(target)) {
             // An argument passed by reference: its slot holds the reference that the variable of the caller shares. Replacing the
@@ -486,7 +487,13 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
         for (uint32_t idx = failed ? 0 : handledArgs; idx < numArgs; ++idx) {
             zval *arg = slotFor(idx);
             if (Z_ISUNDEF_P(arg)) {
-                ZVAL_NULL(arg);
+                if (takesByReference(idx)) {
+                    zval null{};
+                    ZVAL_NULL(&null);
+                    ZVAL_NEW_REF(arg, &null);
+                } else {
+                    ZVAL_NULL(arg);
+                }
             }
         }
     }
