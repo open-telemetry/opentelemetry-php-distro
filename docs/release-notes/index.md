@@ -1,8 +1,21 @@
 ## Unreleased
 
+### Breaking changes
+
+- **Post hooks run in reverse order of registration** (LIFO), as in opentelemetry-php-instrumentation, so hooks wrapping the same function nest properly. When several post hooks replace the return value, the first registered one now wins. The `#[WithSpan]` post runs before the post hooks of the function. (#177)
+
 ### What's changed
 
 - feat: support PHP 8.6. Supported PHP versions are now 8.2 to 8.6.
+- fix: `exit()` called from a post hook or from the `#[WithSpan]` post handler terminates the script instead of being dropped silently. The remaining post hooks still run first, so what their pre hooks started is ended. (#177)
+- fix: an `exit(code)` that is dropped inside a pre hook or while evaluating `#[WithSpan]`/`#[SpanAttribute]` arguments no longer changes the exit status of the process. (#177)
+- fix: the first exception thrown by the `#[WithSpan]` handlers of a function is logged instead of being dropped silently, and `#[SpanAttribute]` on a private property of a parent class is read when the method runs on an instance of a subclass. (#177)
+- fix: a pre hook that returns more arguments than the caller passed no longer crashes PHP, skipped parameters get their default values (literal ones also for a function without a caller, such as a shutdown function; there a default that is a constant expression becomes null, which fails the type check of a typed parameter). The key of the returned array can be the name of a parameter, it adds the argument as its index does, a pre hook that returns no such key no longer adds an argument. (#177)
+- fix: a pre hook that returns the arguments no longer breaks the reference of an argument that is passed by reference, and no longer crashes PHP for an internal function with such a parameter (for example `str_replace()` with `$count`): the value is assigned through the reference. (#177)
+- fix: `hook('\\Some\\Class', '\\Some\\func')` is the same hook as `hook('Some\\Class', 'Some\\func')`. (#177)
+- fix: the called class name passed to hooks of static methods is no longer over-freed, and hooks of internal methods called through a closure receive the bound object. (#177)
+- fix: closures with different `#[WithSpan]` attributes, and a trait method used by classes with different attributes, no longer share metadata (span name, kind, attributes). `#[WithSpan]` also applies when the function is called through `$obj->method(...)`, `Closure::fromCallable()` or `function(...)`. (#177)
+- fix: `#[WithSpan]` and `#[SpanAttribute]`: exceptions and `exit()` raised while evaluating attribute arguments no longer reach the application, attributes declared on interface methods are applied to the implementation, variadic, extra and by-reference arguments are supported, values of `#[SpanAttribute]` that are not valid attribute values (null, objects) are skipped, and an invalid `SpanAttribute` name drops the attribute instead of renaming it. (#177)
 
 ## 0.8.0
 
