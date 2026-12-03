@@ -15,7 +15,6 @@
 #include <Zend/zend_observer.h>
 
 
-#include "InternalFunctionInstrumentationStorage.h"
 #include "RequestScope.h"
 #include "InstrumentedFunctionHooksStorage.h"
 #include "PhpScoper.h"
@@ -24,13 +23,24 @@
 #include <array>
 #include <algorithm>
 #include <limits>
+#include <atomic>
 #include <optional>
 
 namespace opentelemetry::php {
 
 using namespace std::literals;
 
-using InternalStorage_t = InternalFunctionInstrumentationStorage<zend_ulong, zif_handler>;
+namespace {
+
+// Process-wide state, deliberately outside of OTEL_GL: with ZTS the module globals exist per thread, while the observer is registered
+// once per process, in MINIT.
+
+/// Whether registerObserver() has registered our observer with the Zend observer API. It is written only in MINIT, before any other
+/// thread exists, and only read afterwards. Without our own observer (the distro is disabled) the handlers that are in the observer slots
+/// of functions belong to other extensions and must not be modified, see ensureObserved().
+std::atomic<bool> observerRegistered{false};
+
+} // namespace
 
 // Forward declaration — defined later in this file.
 void handleAndReleaseHookException(zend_object *exception);
@@ -570,98 +580,155 @@ void callPostHook(AutoZval &hook, zval *return_value, zend_object *exception, ze
         return;
     }
 
-    if (execute_data->func->op_array.fn_flags & ZEND_ACC_HAS_RETURN_TYPE) {
+    if (execute_data->func->common.fn_flags & ZEND_ACC_HAS_RETURN_TYPE) {
         // uncomment if want to block possibility of adding rv to instrumented void-rv function
         // if ((ZEND_TYPE_PURE_MASK(execute_data->func->common.arg_info[-1].type) & MAY_BE_VOID)) {
         //     return;
         // }
         bool sameType = ZEND_TYPE_CONTAINS_CODE(execute_data->func->common.arg_info[-1].type, Z_TYPE_P(hookRv.get()));
-        ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "callPostHook hasRvType: %d, isVoid: %d sameType: %d, hookRvType: %d", execute_data->func->op_array.fn_flags & ZEND_ACC_HAS_RETURN_TYPE, static_cast<bool>(ZEND_TYPE_PURE_MASK(execute_data->func->common.arg_info[-1].type) & MAY_BE_VOID), sameType, hookRv.getType());
+        ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "callPostHook hasRvType: %d, isVoid: %d sameType: %d, hookRvType: %d", execute_data->func->common.fn_flags & ZEND_ACC_HAS_RETURN_TYPE, static_cast<bool>(ZEND_TYPE_PURE_MASK(execute_data->func->common.arg_info[-1].type) & MAY_BE_VOID), sameType, hookRv.getType());
     }
 
     zval_ptr_dtor(return_value);
     ZVAL_COPY(return_value, hookRv.get());
 }
 
-inline void callOriginalHandler(zif_handler handler, INTERNAL_FUNCTION_PARAMETERS) {
-    zend_try {
-        handler(INTERNAL_FUNCTION_PARAM_PASSTHRU);
-    } zend_catch {
-        if (*EG(bailout)) {
-            LONGJMP(*EG(bailout), FAILURE);
-        } else {
-            zend_bailout();
-        }
-    } zend_end_try();
+void observerFcallBeginHandler(zend_execute_data *execute_data);
+void observerFcallEndHandler(zend_execute_data *execute_data, zval *retval);
+
+static InstrumentedFunctionHooksStorage_t &hooksStorage() {
+    return *reinterpret_cast<InstrumentedFunctionHooksStorage_t *>(OTEL_GL(hooksStorage_).get());
 }
 
+#if PHP_VERSION_ID < 80400
+// before PHP 8.4 the macro is private to zend_observer.c, and a function of any kind uses one slot
+#define OTEL_OBSERVER_DATA(function) (reinterpret_cast<zend_observer_fcall_begin_handler *>(&ZEND_OP_ARRAY_EXTENSION((&(function)->common), zend_observer_fcall_op_array_extension)))
+#else
+#define OTEL_OBSERVER_DATA(function) ZEND_OBSERVER_DATA(function)
+#endif
 
-void ZEND_FASTCALL internal_function_handler(INTERNAL_FUNCTION_PARAMETERS) {
-    auto hash = getClassAndFunctionHashFromExecuteData(execute_data);
-
-    auto originalHandler = InternalStorage_t::getInstance().get(hash);
-    if (!originalHandler) {
-        auto [cls, func] = getClassAndFunctionName(execute_data);
-        ELOGF_CRITICAL(OTEL_GL(logger_), INSTRUMENTATION, "Unable to find function handler " PRsv "::" PRsv, PRsvArg(cls), PRsvArg(func));
-        return;
-    }
-
-    if (!OTEL_GL(requestScope_)->isFunctional()) {
-        callOriginalHandler(originalHandler, INTERNAL_FUNCTION_PARAM_PASSTHRU);
-        return;
-    }
-
-    auto callbacks = reinterpret_cast<InstrumentedFunctionHooksStorage_t *>(OTEL_GL(hooksStorage_).get())->find(hash);
-    if (!callbacks) {
-        callOriginalHandler(originalHandler, INTERNAL_FUNCTION_PARAM_PASSTHRU);
-        ELOGF_WARNING(OTEL_GL(logger_), INSTRUMENTATION, "Unable to find function callbacks");
-        return;
-    }
-
-    notifyInferredSpansHookedFunction(false);
-
-    for (auto &callback : *callbacks) {
-        if (callback.first.isNull() || callback.first.isUndef()) {
-            continue;
-        }
-
-        try {
-            AutomaticExceptionStateRestorer restorer;
-            callPreHook(callback.first);
-            handleAndReleaseHookException(EG(exception));
-        } catch (std::exception const &e) {
-            auto [cls, func] = getClassAndFunctionName(execute_data);
-            ELOGF_CRITICAL(OTEL_GL(logger_), INSTRUMENTATION, "%s hash: 0x%X " PRsv "::" PRsv, e.what(), hash, PRsvArg(cls), PRsvArg(func));
+/// Which of the observer handlers a function needs, given the callbacks stored for it. pairHandlers requires both whenever one is needed.
+static ObservedHandlers requiredHandlers(std::list<InstrumentedFunctionHooksStorage_t::callbacks_t> const *callbacks, bool haveAttrHook, bool pairHandlers) {
+    ObservedHandlers required{haveAttrHook, haveAttrHook};
+    if (callbacks) {
+        for (auto const &item : *callbacks) {
+            required.begin = required.begin || !item.first.isNull();
+            required.end = required.end || !item.second.isNull();
         }
     }
-
-    callOriginalHandler(originalHandler, INTERNAL_FUNCTION_PARAM_PASSTHRU);
-
-    auto samplingSuspension = notifyInferredSpansHookedFunction(true);
-
-    // post hooks run in reverse order of registration (LIFO), so that hooks wrapping the same function nest properly
-    for (auto it = callbacks->rbegin(); it != callbacks->rend(); ++it) {
-        auto &callback = *it;
-        if (callback.second.isNull() || callback.second.isUndef()) {
-            continue;
-        }
-
-        try {
-            AutomaticExceptionStateRestorer restorer{PendingExit::keep};
-            callPostHook(callback.second, return_value, restorer.getException(), execute_data);
-
-            handleAndReleaseHookException(EG(exception));
-        } catch (std::exception const &e) {
-            auto [cls, func] = getClassAndFunctionName(execute_data);
-            ELOGF_CRITICAL(OTEL_GL(logger_), INSTRUMENTATION, "%s hash: 0x%X " PRsv "::" PRsv, e.what(), hash, PRsvArg(cls), PRsvArg(func));
-        }
+    // The begin handler sends the enter notification and the end handler the exit one, so with inferred spans both are registered together.
+    // Otherwise a hook added later to an already observed function would unbalance them.
+    // This applies to every function that has any hook (pre-only, post-only, #[WithSpan], debug_instrument_all). With debug_instrument_all
+    // every user function is notified, so each return ends the inferred spans started inside it and inferred spans come out fragmented.
+    // That combination is a debugging aid and is not supported together with inferred spans.
+    if ((required.begin || required.end) && OTEL_GL(config_)->get().inferred_spans_enabled) {
+        required = {true, true};
     }
-
+    // The hooks of internal functions are skipped while the request is not functional. The begin handler decides that when the call starts
+    // and the end handler consumes the decision, so one of them cannot work without the other.
+    if ((required.begin || required.end) && pairHandlers) {
+        required = {true, true};
+    }
+    return required;
 }
 
+/// The observer slot of a function, the same for a function and its copies that share the run-time cache. Null if the
+/// run-time cache of the function does not exist yet, which means that the function has not been called in this request.
+static void const *observerSlot(zend_function *func) {
+    if (ZEND_MAP_PTR_GET(func->common.run_time_cache) == nullptr) {
+        return nullptr;
+    }
+    return OTEL_OBSERVER_DATA(func);
+}
+
+/// The hash the observer handlers compute for a call of the function, see getClassAndFunctionHashFromExecuteData().
+static zend_ulong hashOfFunction(zend_function const *func) {
+    std::string_view className;
+    if (func->common.scope && func->common.scope->name) {
+        className = {ZSTR_VAL(func->common.scope->name), ZSTR_LEN(func->common.scope->name)};
+    }
+    std::string_view functionName;
+    if (func->common.function_name) {
+        functionName = {ZSTR_VAL(func->common.function_name), ZSTR_LEN(func->common.function_name)};
+    }
+    return hashClassAndFunctionNameLowercase(className, functionName);
+}
+
+void registerObserver() {
+    zend_observer_fcall_register(registerObserverHandlers);
+    observerRegistered.store(true, std::memory_order_relaxed);
+}
+
+/// The observer API decides about a function once per request, on its first call, by asking registerObserverHandlers().
+/// A function that has already been called in this request, before its hook was added by hook(), stays unobserved until the
+/// next request, so the handlers are added to it here. Does nothing when the function has not been called yet, then
+/// registerObserverHandlers() will see the hook.
+static void ensureObserved(LoggerInterface *log, zend_function *func, zend_ulong hash) {
+    // ZEND_OBSERVER_ENABLED is true when any extension is an observer. If this one is not (the distro is disabled),
+    // the handlers in the slot belong to other observers and adding ours would change what they do.
+    if (!observerRegistered.load(std::memory_order_relaxed) || !ZEND_OBSERVER_ENABLED) {
+        return;
+    }
+    void const *slot = observerSlot(func);
+    if (slot == nullptr || *static_cast<zend_observer_fcall_begin_handler const *>(slot) == nullptr) {
+        return;
+    }
+
+    auto &installStorage = hooksStorage();
+    if (installStorage.isBeingInstalled(slot)) {
+        // Zend is initializing this slot, the initializer (registerObserverHandlers) looks the hooks up again when it has finished
+        // evaluating the attributes, which is the only place where it runs PHP code, so this hook is not lost.
+        ELOGF_DEBUG(log, INSTRUMENTATION, "ensureObserved 0x%X the observer slot is being initialized, observer handlers are not added", hash);
+        return;
+    }
+
+    // The handlers look the callbacks up by the class that declares the function. A hook for a subclass that only inherits
+    // the method is stored under another hash and is never found by them, the same as for a function that has not been called.
+    if (hashOfFunction(func) != hash) {
+        ELOGF_DEBUG(log, INSTRUMENTATION, "ensureObserved 0x%X the function is declared by another class than the one of the hook, observer handlers are not added", hash);
+        return;
+    }
+
+    auto &storage = hooksStorage();
+    const ObservedHandlers have = storage.observedFunction(slot);
+    ObservedHandlers required = requiredHandlers(storage.find(hash), false, func->type == ZEND_INTERNAL_FUNCTION);
+    // Without any handler of ours in the slot, the calls that are already running will reach our end handler (if another observer had an
+    // end handler, Zend linked them when they started, and the end handlers are read when they return) without ever having run the pre hooks.
+    // Both handlers are added then and the end handler skips the calls whose begin handler has not run, see begunFrames.
+    // When our end handler is already there (a post-only hook), those calls already reach it and their post hooks must keep running.
+    // The price is that a post hook of a hook added now also runs for them, without its pre hook: the callbacks of a function are not
+    // told apart by the time they were registered.
+    const bool late = !have.begin && !have.end && (required.begin || required.end);
+    if (late) {
+        required = {true, true};
+    }
+    const bool addBegin = required.begin && !have.begin;
+    const bool addEnd = required.end && !have.end;
+    if (!addBegin && !addEnd) {
+        return;
+    }
+
+    // Known limitation: zend_observer_add_end_handler() puts the new handler in front of the others and moves them one place on. If this
+    // runs from an end handler of another observer of the same function (that handler calls hook() for the function it observes), Zend's
+    // loop over the end handlers reaches the moved handler again and runs it twice. There is no way to tell this apart from a call made
+    // from the body of the function, which is safe, so it is not handled.
+    // The begin handlers of a call that is already running have already run, so the begin handler added here is used from the next call.
+    // The end handlers are read when a call returns: the end handler added here is reached by the running calls that Zend linked when they
+    // began (because some observer had an end handler then). begunFrames filters those out when there was no handler of ours before.
+    if (addBegin) {
+        zend_observer_add_begin_handler(func, observerFcallBeginHandler);
+    }
+    if (addEnd) {
+        zend_observer_add_end_handler(func, observerFcallEndHandler);
+    }
+    storage.setObservedFunction(slot, {have.begin || addBegin, have.end || addEnd});
+    if (late) {
+        storage.markLate(slot);
+    }
+    ELOGF_DEBUG(log, INSTRUMENTATION, "ensureObserved 0x%X added observer handlers to an already called function, begin: %d end: %d", hash, addBegin, addEnd);
+}
 
 bool instrumentFunction(LoggerInterface *log, std::string_view cName, std::string_view fName, zval *callableOnEntry, zval *callableOnExit) {
-    //TODO if called from other place that MINIT - make it thread safe in ZTS
     //TODO use hash struct instead of combined to prevent collisions
 
     // hook('\\Some\\Class', '\\Some\\func') is the same function as hook('Some\\Class', 'Some\\func')
@@ -684,7 +751,9 @@ bool instrumentFunction(LoggerInterface *log, std::string_view cName, std::strin
 
     ELOGF_DEBUG(log, INSTRUMENTATION, "instrumentFunction 0x%X " PRsv "::" PRsv " hook stored", hash, PRsvArg(className), PRsvArg(functionName));
 
-    // Internal (native) functions don't go through zend_observer here (not supported on PHP 8.1), so their zif_handler must be patched eagerly. This requires the function to already be resolvable.
+    // Functions are instrumented by the observer API, which decides about a function on its first call within a request
+    // (see registerObserverHandlers). Only a function that has already been called in this request needs to be handled here.
+    // This requires the function to already be resolvable.
     HashTable *table = nullptr;
     if (className.empty()) {
         table = EG(function_table);
@@ -698,14 +767,9 @@ bool instrumentFunction(LoggerInterface *log, std::string_view cName, std::strin
     zend_function *func = table ? reinterpret_cast<zend_function *>(zend_hash_str_find_ptr(table, functionName.data(), functionName.length())) : nullptr;
     if (!func) {
         ELOGF_DEBUG(log, INSTRUMENTATION, "instrumentFunction " PRsv "::" PRsv " not resolvable yet - hook left for lazy zend_observer resolution.", PRsvArg(className), PRsvArg(functionName));
-    } else if (func->common.type == ZEND_INTERNAL_FUNCTION) {
-        if (func->internal_function.handler != internal_function_handler) {
-            InternalStorage_t::getInstance().store(hash, func->internal_function.handler);
-            func->internal_function.handler = internal_function_handler;
-        }
-        ELOGF_DEBUG(log, INSTRUMENTATION, "instrumentFunction " PRsv "::" PRsv " instrumented as internal function, key: 0x%X", PRsvArg(className), PRsvArg(functionName), hash);
     } else {
-        ELOGF_DEBUG(log, INSTRUMENTATION, "instrumentFunction " PRsv "::" PRsv " already declared as a user-space function - will be instrumented on first call, key: 0x%X", PRsvArg(className), PRsvArg(functionName), hash);
+        ensureObserved(log, func, hash);
+        ELOGF_DEBUG(log, INSTRUMENTATION, "instrumentFunction " PRsv "::" PRsv " %s function, key: 0x%X", PRsvArg(className), PRsvArg(functionName), ZEND_USER_CODE(func->common.type) ? "user-space" : "internal", hash);
     }
 
     return true;
@@ -713,7 +777,48 @@ bool instrumentFunction(LoggerInterface *log, std::string_view cName, std::strin
 
 
 
+// The hooks of internal functions have always been skipped while the request is not functional (during the bootstrap, or after it failed),
+// the instrumentations are not ready to be called by then.
+// The decision is made when the call starts and remembered for its end handler, which may run when the request is in another state.
+static bool skipHooksOfInternalFunction(zend_execute_data *execute_data) {
+    if (execute_data->func->type != ZEND_INTERNAL_FUNCTION || OTEL_GL(requestScope_)->isFunctional()) {
+        return false;
+    }
+    hooksStorage().endHandlerSkipped.add(execute_data);
+    return true;
+}
+
+/// Adds the call to the calls whose end handler is running, removes it when the end handler returns. A call that is interrupted
+/// by a fatal error stays there.
+class EndHandlerRunningGuard {
+public:
+    EndHandlerRunningGuard(CallFrameSet &set, zend_execute_data *execute_data) : set_(set), executeData_(execute_data) {
+        set_.add(executeData_);
+    }
+
+    ~EndHandlerRunningGuard() {
+        set_.remove(executeData_);
+    }
+
+    EndHandlerRunningGuard(EndHandlerRunningGuard const &) = delete;
+    EndHandlerRunningGuard &operator=(EndHandlerRunningGuard const &) = delete;
+
+private:
+    CallFrameSet &set_;
+    zend_execute_data *executeData_;
+};
+
 void observerFcallBeginHandler(zend_execute_data *execute_data) {
+    if (skipHooksOfInternalFunction(execute_data)) {
+        return;
+    }
+    {
+        auto &storage = hooksStorage();
+        if (void const *slot = observerSlot(execute_data->func); slot && storage.isLate(slot)) {
+            storage.begunFrames.add(execute_data);
+        }
+    }
+
     auto hash = getClassAndFunctionHashFromExecuteData(execute_data);
     ELOGF_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "observerFcallBeginHandler hash 0x%X", hash);
 
@@ -750,6 +855,15 @@ void observerFcallBeginHandler(zend_execute_data *execute_data) {
 }
 
 void observerFcallEndHandler(zend_execute_data *execute_data, zval *retval) {
+    auto &storage = hooksStorage();
+    if (storage.endHandlerSkipped.remove(execute_data) || storage.endHandlerRunning.contains(execute_data)) {
+        return;
+    }
+    if (void const *slot = observerSlot(execute_data->func); slot && storage.isLate(slot) && !storage.begunFrames.remove(execute_data)) {
+        return;
+    }
+    EndHandlerRunningGuard endRunning{storage.endHandlerRunning, execute_data};
+
     auto hash = getClassAndFunctionHashFromExecuteData(execute_data);
     ELOGF_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "observerFcallEndHandler hash 0x%X", hash);
 
@@ -787,10 +901,35 @@ void observerFcallEndHandler(zend_execute_data *execute_data, zval *retval) {
     }
 }
 
-zend_observer_fcall_handlers registerObserverHandlers(zend_execute_data *execute_data) {
-    if (execute_data->func->common.type == ZEND_INTERNAL_FUNCTION) {
-        return {nullptr, nullptr};
+/// Marks the slot of a function as being initialized for the time of registerObserverHandlers(), see ensureObserved().
+class SlotInstallGuard {
+public:
+    explicit SlotInstallGuard(void const *slot) : slot_(slot) {
+        if (slot_) {
+            hooksStorage().beginInstall(slot_);
+        }
     }
+
+    ~SlotInstallGuard() {
+        if (slot_) {
+            hooksStorage().endInstall(slot_);
+        }
+    }
+
+    SlotInstallGuard(SlotInstallGuard const &) = delete;
+    SlotInstallGuard &operator=(SlotInstallGuard const &) = delete;
+
+private:
+    void const *slot_;
+};
+
+zend_observer_fcall_handlers registerObserverHandlers(zend_execute_data *execute_data) {
+    // the address of a freed function can be reused, make sure that nothing of its predecessor is left
+    void const *slot = observerSlot(execute_data->func);
+    if (slot) {
+        hooksStorage().forgetObservedFunction(slot);
+    }
+    SlotInstallGuard installing{slot};
 
     auto hash = getClassAndFunctionHashFromExecuteData(execute_data);
     if (hash == 0) {
@@ -798,38 +937,45 @@ zend_observer_fcall_handlers registerObserverHandlers(zend_execute_data *execute
         return {nullptr, nullptr};
     }
 
-    auto callbacks = reinterpret_cast<InstrumentedFunctionHooksStorage_t *>(OTEL_GL(hooksStorage_).get())->find(hash);
-    if (!callbacks) {
-        if (OTEL_GL(logger_)->doesMeetsLevelCondition(LogLevel::logLevel_trace)) {
-            auto [cls, func] = getClassAndFunctionName(execute_data);
-            ELOGF_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "registerObserverHandlers hash: 0x%X " PRsv "::" PRsv ", not marked to be instrumented", hash, PRsvArg(cls), PRsvArg(func));
-        }
+    auto findCallbacks = [&]() {
+        auto callbacks = reinterpret_cast<InstrumentedFunctionHooksStorage_t *>(OTEL_GL(hooksStorage_).get())->find(hash);
+        if (!callbacks) {
+            if (OTEL_GL(logger_)->doesMeetsLevelCondition(LogLevel::logLevel_trace)) {
+                auto [cls, func] = getClassAndFunctionName(execute_data);
+                ELOGF_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "registerObserverHandlers hash: 0x%X " PRsv "::" PRsv ", not marked to be instrumented", hash, PRsvArg(cls), PRsvArg(func));
+            }
 
-        // lookup for class interfaces
-        auto ce = execute_data->func->common.scope;
-        if (ce) {
-            for (uint32_t i = 0; i < ce->num_interfaces; ++i) {
-                std::string_view ifaceName{ZSTR_VAL(ce->interfaces[i]->name), ZSTR_LEN(ce->interfaces[i]->name)};
-                std::string_view funcName{ZSTR_VAL(execute_data->func->common.function_name), ZSTR_LEN(execute_data->func->common.function_name)};
-                zend_ulong ifaceHash = hashClassAndFunctionNameLowercase(ifaceName, funcName);
+            // lookup for class interfaces
+            auto ce = execute_data->func->common.scope;
+            if (ce) {
+                for (uint32_t i = 0; i < ce->num_interfaces; ++i) {
+                    std::string_view ifaceName{ZSTR_VAL(ce->interfaces[i]->name), ZSTR_LEN(ce->interfaces[i]->name)};
+                    std::string_view funcName{ZSTR_VAL(execute_data->func->common.function_name), ZSTR_LEN(execute_data->func->common.function_name)};
+                    zend_ulong ifaceHash = hashClassAndFunctionNameLowercase(ifaceName, funcName);
 
-                callbacks = reinterpret_cast<InstrumentedFunctionHooksStorage_t *>(OTEL_GL(hooksStorage_).get())->find(ifaceHash);
-                if (callbacks) {
-                    if (OTEL_GL(logger_)->doesMeetsLevelCondition(LogLevel::logLevel_trace)) {
-                        auto [cls, func] = getClassAndFunctionName(execute_data);
-                        ELOGF_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "registerObserverHandlers hash: 0x%X " PRsv "::" PRsv ", will be instrumented because interface 0x%X '" PRsv "' was marked to be instrumented", hash, PRsvArg(cls), PRsvArg(func), ifaceHash, PRzsArg(ce->interfaces[i]->name));
+                    callbacks = reinterpret_cast<InstrumentedFunctionHooksStorage_t *>(OTEL_GL(hooksStorage_).get())->find(ifaceHash);
+                    if (callbacks) {
+                        if (OTEL_GL(logger_)->doesMeetsLevelCondition(LogLevel::logLevel_trace)) {
+                            auto [cls, func] = getClassAndFunctionName(execute_data);
+                            ELOGF_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "registerObserverHandlers hash: 0x%X " PRsv "::" PRsv ", will be instrumented because interface 0x%X '" PRsv "' was marked to be instrumented", hash, PRsvArg(cls), PRsvArg(func), ifaceHash, PRzsArg(ce->interfaces[i]->name));
+                        }
+                        // copy callbacks from interface storage hash to implementation hash
+                        for (auto &item : *callbacks) {
+                            reinterpret_cast<InstrumentedFunctionHooksStorage_t *>(OTEL_GL(hooksStorage_).get())->store(hash, AutoZval(item.first.get()), AutoZval(item.second.get()));
+                        }
+                        break;
                     }
-                    // copy callbacks from interface storage hash to implementation hash
-                    for (auto &item : *callbacks) {
-                        reinterpret_cast<InstrumentedFunctionHooksStorage_t *>(OTEL_GL(hooksStorage_).get())->store(hash, AutoZval(item.first.get()), AutoZval(item.second.get()));
-                    }
-                    break;
                 }
             }
         }
-    }
+        return callbacks;
+    };
 
-    if (OTEL_GL(config_)->get().debug_instrument_all && OTEL_GL(requestScope_)->isFunctional()) {
+    auto callbacks = findCallbacks();
+
+    const bool isUserFunction = ZEND_USER_CODE(execute_data->func->common.type);
+
+    if (isUserFunction && OTEL_GL(config_)->get().debug_instrument_all && OTEL_GL(requestScope_)->isFunctional()) {
         std::string_view filename(ZSTR_VAL(execute_data->func->op_array.filename), ZSTR_LEN(execute_data->func->op_array.filename));
         if (!(execute_data->func->common.fn_flags & ZEND_ACC_CLOSURE) && filename.find("/opentelemetry/php/distro/") == std::string_view::npos && filename.find("/open-telemetry/") == std::string_view::npos) {
             auto preHookName = OTEL_GL(config_)->get().scoped_deps_enabled ? PHP_SCOPER_PREFIX "OpenTelemetry\\Distro\\PhpPartFacade::debugPreHook"sv : "OpenTelemetry\\Distro\\PhpPartFacade::debugPreHook"sv;
@@ -838,17 +984,19 @@ zend_observer_fcall_handlers registerObserverHandlers(zend_execute_data *execute
         }
     }
 
-    // Attribute-based hooks: register if attr_hooks_enabled and #[WithSpan] is present.
+    // Attribute-based hooks: register if attr_hooks_enabled and #[WithSpan] is present (not applicable to internal functions).
     // Works independently of user hooks registered via hook().
     bool haveAttrHook = false;
-    {
+    bool attributeEvaluated = false;
+    if (isUserFunction) {
         auto *func = execute_data->func;
         // the address of a freed function can be reused, make sure that nothing of its predecessor is left
         AttrHooksStorage::getInstance().erase(func);
     }
-    if (OTEL_GL(config_)->get().attr_hooks_enabled) {
+    if (isUserFunction && OTEL_GL(config_)->get().attr_hooks_enabled) {
         auto *func = execute_data->func;
         if (hasWithSpanAttribute(func)) {
+            attributeEvaluated = true;
             AttributeArgEvaluator evaluator;
             auto metaOpt = readWithSpanMetadata(func, evaluator);
             if (metaOpt) {
@@ -860,38 +1008,23 @@ zend_observer_fcall_handlers registerObserverHandlers(zend_execute_data *execute
         }
     }
 
+    // The attribute arguments are evaluated as PHP code, which can run an autoloader that calls hook() for this function. Its hook is
+    // not found by the lookup above if it is the first one for the function, and ensureObserved() ignores the slot during this call.
+    if (attributeEvaluated && !callbacks) {
+        callbacks = findCallbacks();
+    }
+
     if (!callbacks && !haveAttrHook) {
         return {nullptr, nullptr};
     }
 
-    bool havePreHook = haveAttrHook;
-    bool havePostHook = haveAttrHook;
-    if (callbacks) {
-        for (auto const &item : *callbacks) {
-            if (!item.first.isNull()) {
-                havePreHook = true;
-            }
-            if (!item.second.isNull()) {
-                havePostHook = true;
-            }
-            if (havePreHook && havePostHook) {
-                break;
-            }
-        }
-    }
-    ELOGF_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "registerObserverHandlers hash: 0x%X, havePreHooks: %d havePostHooks: %d haveAttrHook: %d", hash, havePreHook, havePostHook, haveAttrHook);
+    const ObservedHandlers required = requiredHandlers(callbacks, haveAttrHook, !isUserFunction);
+    ELOGF_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "registerObserverHandlers hash: 0x%X, havePreHooks: %d havePostHooks: %d haveAttrHook: %d", hash, required.begin, required.end, haveAttrHook);
 
-    // The begin handler sends the enter notification and the end handler the exit one, so with inferred spans both are registered together.
-    // Otherwise a hook added later to an already observed function would unbalance them.
-    // This applies to every function that has any hook (pre-only, post-only, #[WithSpan], debug_instrument_all). With debug_instrument_all
-    // every user function is notified, so each return ends the inferred spans started inside it and inferred spans come out fragmented.
-    // That combination is a debugging aid and is not supported together with inferred spans.
-    if (OTEL_GL(config_)->get().inferred_spans_enabled) {
-        havePreHook = true;
-        havePostHook = true;
+    if (slot) {
+        hooksStorage().setObservedFunction(slot, required);
     }
-
-    return {havePreHook ? observerFcallBeginHandler : nullptr, havePostHook ? observerFcallEndHandler : nullptr};
+    return {required.begin ? observerFcallBeginHandler : nullptr, required.end ? observerFcallEndHandler : nullptr};
 }
 
 
