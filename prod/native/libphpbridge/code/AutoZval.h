@@ -226,10 +226,12 @@ public:
     }
 
     double getNumberAsDouble() const {
-        if (isDouble()) {
-            return Z_DVAL(value);
-        } else if (isLong()) {
-            return static_cast<double>(Z_LVAL(value));
+        const zval *number = &value;
+        ZVAL_DEREF(number);
+        if (Z_TYPE_P(number) == IS_DOUBLE) {
+            return Z_DVAL_P(number);
+        } else if (Z_TYPE_P(number) == IS_LONG) {
+            return static_cast<double>(Z_LVAL_P(number));
         }
         throw std::runtime_error("Not a number");
     }
