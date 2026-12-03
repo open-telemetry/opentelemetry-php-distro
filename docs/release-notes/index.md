@@ -7,6 +7,8 @@
 ### What's changed
 
 - feat: support PHP 8.6. Supported PHP versions are now 8.2 to 8.6.
+- feat: hooks of internal functions use the Zend observer API instead of patching the function handler. Hooks of frameless functions (PHP 8.4+, for example `in_array()` or `str_contains()`) now run, a hook added after the function was called in the same request works from the next call, and a fatal error in a post hook no longer runs it again at shutdown. (#180)
+- fix: the distro does not change the observer handlers of other extensions when it is disabled. (#180)
 - fix: `exit()` called from a post hook or from the `#[WithSpan]` post handler terminates the script instead of being dropped silently. The remaining post hooks still run first, so what their pre hooks started is ended. (#177)
 - fix: an `exit(code)` that is dropped inside a pre hook or while evaluating `#[WithSpan]`/`#[SpanAttribute]` arguments no longer changes the exit status of the process. (#177)
 - fix: the first exception thrown by the `#[WithSpan]` handlers of a function is logged instead of being dropped silently, and `#[SpanAttribute]` on a private property of a parent class is read when the method runs on an instance of a subclass. (#177)
