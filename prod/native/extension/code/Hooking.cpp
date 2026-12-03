@@ -29,10 +29,10 @@ void otel_observer_error_cb(int type, zend_string *error_filename, uint32_t erro
 #endif
     std::string_view msg = message && ZSTR_VAL(message) ? std::string_view{ZSTR_VAL(message), ZSTR_LEN(message)} : std::string_view{};
 
-    ELOGF_DEBUG(OTEL_G(globals)->logger_, HOOKS, "otel_observer_error_cb type: %d, fn: " PRsv ":%d, msg: " PRsv " ED: %p", type, PRsvArg(fileName), error_lineno, PRsvArg(msg), EG(current_execute_data));
+    ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "otel_observer_error_cb type: {}, fn: {}:{}, msg: {} ED: {}", type, fileName, error_lineno, msg, static_cast<void const *>(EG(current_execute_data)));
     static bool errorHandling = false;
     if (errorHandling) {
-        ELOGF_WARNING(OTEL_G(globals)->logger_, HOOKS, "otel_observer_error_cb detected error handler loop, skipping error handler");
+        ELOG_WARNING(OTEL_G(globals)->logger_, HOOKS, "otel_observer_error_cb detected error handler loop, skipping error handler");
         return;
     }
 
@@ -43,16 +43,16 @@ void otel_observer_error_cb(int type, zend_string *error_filename, uint32_t erro
         if (hash) {
             if (OTEL_G(globals)->logger_ && OTEL_G(globals)->logger_->doesMeetsLevelCondition(LogLevel::logLevel_debug)) {
                 auto [cls, fun] = getClassAndFunctionName(EG(current_execute_data));
-                ELOGF_DEBUG(OTEL_G(globals)->logger_, HOOKS, "otel_observer_error_cb currentED: %p currentEXception: %p hash: 0x%X " PRsv "::" PRsv, EG(current_execute_data), EG(exception), hash, PRsvArg(cls), PRsvArg(fun));
+                ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "otel_observer_error_cb currentED: {} currentEXception: {} hash: 0x{:X} {}::{}", static_cast<void const *>(EG(current_execute_data)), static_cast<void const *>(EG(exception)), hash, cls, fun);
             }
 
             auto callbacks = reinterpret_cast<InstrumentedFunctionHooksStorage_t *>(OTEL_GL(hooksStorage_).get())->find(hash);
             if (callbacks) {
-                ELOGF_DEBUG(OTEL_G(globals)->logger_, HOOKS, "otel_observer_error_cb type: %d, fn: " PRsv ":%d, msg: " PRsv ". Skipping default error instrumentation because function is instrumented and error will be passed to posthook", type, PRsvArg(fileName), error_lineno, PRsvArg(msg));
+                ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "otel_observer_error_cb type: {}, fn: {}:{}, msg: {}. Skipping default error instrumentation because function is instrumented and error will be passed to posthook", type, fileName, error_lineno, msg);
                 return;
             }
         } else {
-            ELOGF_WARNING(OTEL_G(globals)->logger_, HOOKS, "otel_observer_error_cb currentED: %p currentEXception: %p func null, msg: " PRsv, EG(current_execute_data), EG(exception), PRsvArg(msg));
+            ELOG_WARNING(OTEL_G(globals)->logger_, HOOKS, "otel_observer_error_cb currentED: {} currentEXception: {} func null, msg: {}", static_cast<void const *>(EG(current_execute_data)), static_cast<void const *>(EG(exception)), msg);
         }
     }
     errorHandling = true;
@@ -61,7 +61,7 @@ void otel_observer_error_cb(int type, zend_string *error_filename, uint32_t erro
 }
 
 static void otel_interrupt_function(zend_execute_data *execute_data) {
-    ELOGF_DEBUG(OTEL_G(globals)->logger_, HOOKS, "%s: interrupt", __FUNCTION__);
+    ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "{}: interrupt", __FUNCTION__);
 
     OTEL_G(globals)->inferredSpans_->attachBacktraceIfInterrupted();
 
@@ -71,7 +71,7 @@ static void otel_interrupt_function(zend_execute_data *execute_data) {
         }
     }
     zend_catch {
-        ELOGF_DEBUG(OTEL_G(globals)->logger_, HOOKS, "%s: original call error", __FUNCTION__);
+        ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "{}: original call error", __FUNCTION__);
     }
     zend_end_try();
 }
@@ -85,7 +85,7 @@ static void otel_execute_internal(INTERNAL_FUNCTION_PARAMETERS) {
         }
     }
     zend_catch {
-        ELOGF_DEBUG(OTEL_G(globals)->logger_, HOOKS, "%s: original call error", __FUNCTION__);
+        ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "{}: original call error", __FUNCTION__);
     }
     zend_end_try();
 
@@ -106,7 +106,7 @@ static zend_op_array *otel_compile_file(zend_file_handle *file_handle, int type)
         }
     }
     zend_catch {
-        ELOGF_DEBUG(OTEL_G(globals)->logger_, HOOKS, "%s: original call error", __FUNCTION__);
+        ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "{}: original call error", __FUNCTION__);
         ret = nullptr;
     }
     zend_end_try();
@@ -117,7 +117,7 @@ void Hooking::enableInferredSpansHooks() {
     if (inferredSpansHooksInstalled_) {
         return;
     }
-    ELOGF_DEBUG(OTEL_G(globals)->logger_, HOOKS, "Hooked into zend_execute_internal and zend_interrupt_function");
+    ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "Hooked into zend_execute_internal and zend_interrupt_function");
     zend_execute_internal = otel_execute_internal;
     zend_interrupt_function = otel_interrupt_function;
     inferredSpansHooksInstalled_ = true;
@@ -131,7 +131,7 @@ void Hooking::replaceHooks(bool enableInferredSpansHook, bool enableDepenecyAuto
     }
 
     if (enableDepenecyAutoloaderGuard) {
-        ELOGF_DEBUG(OTEL_G(globals)->logger_, HOOKS, "Hooked into zend_compile_file, original ptr: %p, new ptr: %p", zend_compile_file, otel_compile_file);
+        ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "Hooked into zend_compile_file, original ptr: {}, new ptr: {}", reinterpret_cast<void const *>(zend_compile_file), reinterpret_cast<void const *>(otel_compile_file));
         zend_compile_file = otel_compile_file;
     }
 }

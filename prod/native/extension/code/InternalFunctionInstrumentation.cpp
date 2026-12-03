@@ -59,11 +59,11 @@ static std::optional<InferredSpans::SamplingSuspension> notifyInferredSpansHooke
     try {
         AutomaticExceptionStateRestorer restorer;
         if (!OTEL_GL(bridge_)->callInferredSpansHookedFunction(exiting)) {
-            ELOGF_WARNING(OTEL_GL(logger_), INSTRUMENTATION, "Inferred spans notification about hooked function %s has failed", exiting ? "exit" : "enter");
+            ELOG_WARNING(OTEL_GL(logger_), INSTRUMENTATION, "Inferred spans notification about hooked function {} has failed", exiting ? "exit" : "enter");
         }
         handleAndReleaseHookException(EG(exception));
     } catch (std::exception const &e) {
-        ELOGF_ERROR(OTEL_GL(logger_), INSTRUMENTATION, "Unable to notify inferred spans about hooked function %s: '%s'", exiting ? "exit" : "enter", e.what());
+        ELOG_ERROR(OTEL_GL(logger_), INSTRUMENTATION, "Unable to notify inferred spans about hooked function {}: '{}'", exiting ? "exit" : "enter", e.what());
     }
     if (!exiting) {
         return std::nullopt;
@@ -83,7 +83,7 @@ static void reportAttributeEvaluationFailure(AttributeArgEvaluator const &evalua
     }
 
     auto [cls, fn] = getClassAndFunctionName(execute_data);
-    ELOGF_WARNING(OTEL_GL(logger_), INSTRUMENTATION, "#[WithSpan]/#[SpanAttribute] argument evaluation failed for " PRsv "%s" PRsv ": %s", PRsvArg(cls), cls.empty() ? "" : "::", PRsvArg(fn), evaluator.failure()->message.c_str());
+    ELOG_WARNING(OTEL_GL(logger_), INSTRUMENTATION, "#[WithSpan]/#[SpanAttribute] argument evaluation failed for {}{}{}: {}", cls, cls.empty() ? "" : "::", fn, evaluator.failure()->message);
 }
 
 /// An exception of WithSpanHandler::pre() or ::post() is logged the first time for a function (in a request), the
@@ -163,7 +163,7 @@ static void callWithSpanHandlerPre(zend_execute_data *execute_data, WithSpanMeta
         callMethod(nullptr, handlerName, params[0].get(), static_cast<int32_t>(params.size()), rv.get(), false);
         handleWithSpanHandlerException(execute_data, true);
     } catch (std::exception const &e) {
-        ELOGF_CRITICAL(OTEL_GL(logger_), INSTRUMENTATION, "callWithSpanHandlerPre exception: %s", e.what());
+        ELOG_CRITICAL(OTEL_GL(logger_), INSTRUMENTATION, "callWithSpanHandlerPre exception: {}", e.what());
     }
 }
 
@@ -193,7 +193,7 @@ static void callWithSpanHandlerPost(zend_execute_data *execute_data, zval *retva
         callMethod(nullptr, handlerName, params[0].get(), static_cast<int32_t>(params.size()), rv.get(), false);
         handleWithSpanHandlerException(execute_data, false);
     } catch (std::exception const &e) {
-        ELOGF_CRITICAL(OTEL_GL(logger_), INSTRUMENTATION, "callWithSpanHandlerPost exception: %s", e.what());
+        ELOG_CRITICAL(OTEL_GL(logger_), INSTRUMENTATION, "callWithSpanHandlerPost exception: {}", e.what());
     }
 }
 
@@ -202,7 +202,7 @@ void handleAndReleaseHookException(zend_object *exception) {
         return;
     }
 
-    ELOGF_ERROR(OTEL_GL(logger_), INSTRUMENTATION, "Instrumentation hook error: %s", exceptionToString(exception).c_str());
+    ELOG_ERROR(OTEL_GL(logger_), INSTRUMENTATION, "Instrumentation hook error: {}", exceptionToString(exception));
     // it is the pending exception, do not leave EG(exception) pointing at an object that is about to be freed
     if (EG(exception) == exception) {
         EG(exception) = nullptr;
@@ -279,7 +279,7 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
         return false;
     };
 
-    ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing declaredArgs: %d initialCallNumArgs: %d", declaredArgs, initialCallNumArgs);
+    ELOG_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing declaredArgs: {} initialCallNumArgs: {}", declaredArgs, initialCallNumArgs);
 
     // The call gets as many arguments as the highest index in the returned array needs, for a named key it is the index of the
     // parameter (as in opentelemetry-php-instrumentation), a name of no parameter is ignored. Without any such key the call keeps the
@@ -299,7 +299,7 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
         if (index >= std::numeric_limits<uint32_t>::max()) {
             // a hook that keeps returning it would fill the log: the first one is a warning, the next ones are for debugging
             static bool warnedAboutKey = false;
-            ELOGF(OTEL_GL(logger_), warnedAboutKey ? LogLevel::logLevel_debug : LogLevel::logLevel_warning, INSTRUMENTATION, "argsPostProcessing: ignoring the key %ld of the arguments returned by the pre hook, it is not a valid argument index", static_cast<long>(index));
+            ELOG(OTEL_GL(logger_), warnedAboutKey ? LogLevel::logLevel_debug : LogLevel::logLevel_warning, INSTRUMENTATION, "argsPostProcessing: ignoring the key {} of the arguments returned by the pre hook, it is not a valid argument index", static_cast<long>(index));
             warnedAboutKey = true;
             continue;
         }
@@ -316,7 +316,7 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
         uint32_t reservedAfter = isInternal ? newCallNumArgs : std::max(newCallNumArgs, declaredArgs);
         uint32_t slotsToAdd = reservedAfter - reservedBefore;
 
-        ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing highestArgIdx: %lu slotsToAdd: %d vm_stack free: %zu", static_cast<unsigned long>(highestArgIdx), slotsToAdd, static_cast<size_t>(EG(vm_stack_end) - EG(vm_stack_top)));
+        ELOG_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing highestArgIdx: {} slotsToAdd: {} vm_stack free: {}", static_cast<unsigned long>(highestArgIdx), slotsToAdd, static_cast<size_t>(EG(vm_stack_end) - EG(vm_stack_top)));
 
         // Growing the frame, by moving the top of the VM stack, is only possible for a frame that lives on the current page
         // of the VM stack: it is then the call that is being executed, so nothing is allocated above it. A generator
@@ -339,7 +339,7 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
             static bool warnedAboutRoom = false;
             const bool quiet = (func->common.fn_flags & ZEND_ACC_GENERATOR) || warnedAboutRoom;
             warnedAboutRoom = warnedAboutRoom || !(func->common.fn_flags & ZEND_ACC_GENERATOR);
-            ELOGF(OTEL_GL(logger_), quiet ? LogLevel::logLevel_debug : LogLevel::logLevel_warning, INSTRUMENTATION, "argsPostProcessing: cannot add %d arguments to the frame (not enough room left in the stack page or the frame cannot grow), ignoring arguments beyond the existing slots", slotsToAdd);
+            ELOG(OTEL_GL(logger_), quiet ? LogLevel::logLevel_debug : LogLevel::logLevel_warning, INSTRUMENTATION, "argsPostProcessing: cannot add {} arguments to the frame (not enough room left in the stack page or the frame cannot grow), ignoring arguments beyond the existing slots", slotsToAdd);
             newCallNumArgs = isInternal ? initialCallNumArgs : std::max(initialCallNumArgs, std::min(newCallNumArgs, declaredArgs));
             slotsToAdd = 0;
         }
@@ -374,16 +374,16 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
 
     ZEND_HASH_FOREACH_KEY_VAL(Z_ARR_P(returnValue.get()), argIndex, argStrKey, argValue) {
         if (argStrKey) {
-            ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing str: %s", ZSTR_VAL(argStrKey));
+            ELOG_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing str: {}", ZSTR_VAL(argStrKey));
 
             try {
                 argIndex = getFunctionArgumentIndex(argStrKey, execute_data->func);
             } catch (std::exception const &e) {
-                ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "postProcessing argument index not found for: '%s'", ZSTR_VAL(argStrKey));
+                ELOG_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "postProcessing argument index not found for: '{}'", ZSTR_VAL(argStrKey));
                 continue;
             }
         }
-        ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing idx: %lu", static_cast<unsigned long>(argIndex));
+        ELOG_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing idx: {}", static_cast<unsigned long>(argIndex));
 
         if (argIndex >= newCallNumArgs) {
             // There was no room for it, or it is a named argument of a parameter the call did not pass: the function would
@@ -402,7 +402,7 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
             zend_reference *ref = Z_REF_P(target);
             if (ZEND_REF_HAS_TYPE_SOURCES(ref)) {
                 // a typed property or variable is behind it, it would have to be checked against the type
-                ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing: not replacing the argument %lu, it is a reference to a typed property", static_cast<unsigned long>(argIndex));
+                ELOG_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing: not replacing the argument {}, it is a reference to a typed property", static_cast<unsigned long>(argIndex));
                 zval_ptr_dtor(&value);
                 continue;
             }
@@ -478,9 +478,9 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
                 zend_object *thrown = EG(exception);
                 if (zend_is_unwind_exit(thrown)) {
                     EG(exit_status) = exitStatus; // exit(code) is dropped, the script goes on
-                    ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing: exit() while evaluating the default of a skipped parameter was dropped");
+                    ELOG_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing: exit() while evaluating the default of a skipped parameter was dropped");
                 } else {
-                    ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing: evaluating the default of a skipped parameter failed: %s", exceptionToString(thrown).c_str());
+                    ELOG_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "argsPostProcessing: evaluating the default of a skipped parameter failed: {}", exceptionToString(thrown));
                 }
                 EG(exception) = nullptr;
                 OBJ_RELEASE(thrown);
@@ -576,7 +576,7 @@ void callPostHook(AutoZval &hook, zval *return_value, zend_object *exception, ze
     // thre is no way to distinguish if posthook returned NULL, becuase in PHP functions are always returning NULL, even if there is no return keyword
     // in that case we can only try to overwrite return value for posthooks with return value type specified explicitly
     if (!(fcc.function_handler->op_array.fn_flags & ZEND_ACC_HAS_RETURN_TYPE) || (ZEND_TYPE_PURE_MASK(fcc.function_handler->common.arg_info[-1].type) & MAY_BE_VOID)) {
-        ELOGF_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "callPostHook hook doesn't explicitly specify return type other than void");
+        ELOG_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "callPostHook hook doesn't explicitly specify return type other than void");
         return;
     }
 
@@ -586,7 +586,7 @@ void callPostHook(AutoZval &hook, zval *return_value, zend_object *exception, ze
         //     return;
         // }
         bool sameType = ZEND_TYPE_CONTAINS_CODE(execute_data->func->common.arg_info[-1].type, Z_TYPE_P(hookRv.get()));
-        ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "callPostHook hasRvType: %d, isVoid: %d sameType: %d, hookRvType: %d", execute_data->func->common.fn_flags & ZEND_ACC_HAS_RETURN_TYPE, static_cast<bool>(ZEND_TYPE_PURE_MASK(execute_data->func->common.arg_info[-1].type) & MAY_BE_VOID), sameType, hookRv.getType());
+        ELOG_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "callPostHook hasRvType: {}, isVoid: {:d} sameType: {:d}, hookRvType: {}", execute_data->func->common.fn_flags & ZEND_ACC_HAS_RETURN_TYPE, static_cast<bool>(ZEND_TYPE_PURE_MASK(execute_data->func->common.arg_info[-1].type) & MAY_BE_VOID), sameType, hookRv.getType());
     }
 
     zval_ptr_dtor(return_value);
@@ -678,14 +678,14 @@ static void ensureObserved(LoggerInterface *log, zend_function *func, zend_ulong
     if (installStorage.isBeingInstalled(slot)) {
         // Zend is initializing this slot, the initializer (registerObserverHandlers) looks the hooks up again when it has finished
         // evaluating the attributes, which is the only place where it runs PHP code, so this hook is not lost.
-        ELOGF_DEBUG(log, INSTRUMENTATION, "ensureObserved 0x%X the observer slot is being initialized, observer handlers are not added", hash);
+        ELOG_DEBUG(log, INSTRUMENTATION, "ensureObserved 0x{:X} the observer slot is being initialized, observer handlers are not added", hash);
         return;
     }
 
     // The handlers look the callbacks up by the class that declares the function. A hook for a subclass that only inherits
     // the method is stored under another hash and is never found by them, the same as for a function that has not been called.
     if (hashOfFunction(func) != hash) {
-        ELOGF_DEBUG(log, INSTRUMENTATION, "ensureObserved 0x%X the function is declared by another class than the one of the hook, observer handlers are not added", hash);
+        ELOG_DEBUG(log, INSTRUMENTATION, "ensureObserved 0x{:X} the function is declared by another class than the one of the hook, observer handlers are not added", hash);
         return;
     }
 
@@ -725,7 +725,7 @@ static void ensureObserved(LoggerInterface *log, zend_function *func, zend_ulong
     if (late) {
         storage.markLate(slot);
     }
-    ELOGF_DEBUG(log, INSTRUMENTATION, "ensureObserved 0x%X added observer handlers to an already called function, begin: %d end: %d", hash, addBegin, addEnd);
+    ELOG_DEBUG(log, INSTRUMENTATION, "ensureObserved 0x{:X} added observer handlers to an already called function, begin: {:d} end: {:d}", hash, addBegin, addEnd);
 }
 
 bool instrumentFunction(LoggerInterface *log, std::string_view cName, std::string_view fName, zval *callableOnEntry, zval *callableOnExit) {
@@ -749,7 +749,7 @@ bool instrumentFunction(LoggerInterface *log, std::string_view cName, std::strin
 
     reinterpret_cast<InstrumentedFunctionHooksStorage_t *>(OTEL_GL(hooksStorage_).get())->store(hash, AutoZval{callableOnEntry}, AutoZval{callableOnExit});
 
-    ELOGF_DEBUG(log, INSTRUMENTATION, "instrumentFunction 0x%X " PRsv "::" PRsv " hook stored", hash, PRsvArg(className), PRsvArg(functionName));
+    ELOG_DEBUG(log, INSTRUMENTATION, "instrumentFunction 0x{:X} {}::{} hook stored", hash, className, functionName);
 
     // Functions are instrumented by the observer API, which decides about a function on its first call within a request
     // (see registerObserverHandlers). Only a function that has already been called in this request needs to be handled here.
@@ -766,10 +766,10 @@ bool instrumentFunction(LoggerInterface *log, std::string_view cName, std::strin
 
     zend_function *func = table ? reinterpret_cast<zend_function *>(zend_hash_str_find_ptr(table, functionName.data(), functionName.length())) : nullptr;
     if (!func) {
-        ELOGF_DEBUG(log, INSTRUMENTATION, "instrumentFunction " PRsv "::" PRsv " not resolvable yet - hook left for lazy zend_observer resolution.", PRsvArg(className), PRsvArg(functionName));
+        ELOG_DEBUG(log, INSTRUMENTATION, "instrumentFunction {}::{} not resolvable yet - hook left for lazy zend_observer resolution.", className, functionName);
     } else {
         ensureObserved(log, func, hash);
-        ELOGF_DEBUG(log, INSTRUMENTATION, "instrumentFunction " PRsv "::" PRsv " %s function, key: 0x%X", PRsvArg(className), PRsvArg(functionName), ZEND_USER_CODE(func->common.type) ? "user-space" : "internal", hash);
+        ELOG_DEBUG(log, INSTRUMENTATION, "instrumentFunction {}::{} {} function, key: 0x{:X}", className, functionName, ZEND_USER_CODE(func->common.type) ? "user-space" : "internal", hash);
     }
 
     return true;
@@ -820,7 +820,7 @@ void observerFcallBeginHandler(zend_execute_data *execute_data) {
     }
 
     auto hash = getClassAndFunctionHashFromExecuteData(execute_data);
-    ELOGF_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "observerFcallBeginHandler hash 0x%X", hash);
+    ELOG_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "observerFcallBeginHandler hash 0x{:X}", hash);
 
     // Both observer handlers are registered together for every hooked function when inferred spans are enabled (see registerObserverHandlers),
     // so the enter sent here always has the matching exit sent by observerFcallEndHandler, whatever hooks are added later.
@@ -840,7 +840,7 @@ void observerFcallBeginHandler(zend_execute_data *execute_data) {
                 handleAndReleaseHookException(EG(exception));
             } catch (std::exception const &e) {
                 auto [cls, func] = getClassAndFunctionName(execute_data);
-                ELOGF_CRITICAL(OTEL_GL(logger_), INSTRUMENTATION, "observerFcallBeginHandler. Unable to call prehook for 0x%X " PRsv "::" PRsv ": '%s'", hash, PRsvArg(cls), PRsvArg(func), e.what());
+                ELOG_CRITICAL(OTEL_GL(logger_), INSTRUMENTATION, "observerFcallBeginHandler. Unable to call prehook for 0x{:X} {}::{}: '{}'", hash, cls, func, e.what());
             }
         }
     }
@@ -850,7 +850,7 @@ void observerFcallBeginHandler(zend_execute_data *execute_data) {
         callWithSpanHandlerPre(execute_data, *attrMeta);
     } else if (!callbacks) {
         auto [cls, func] = getClassAndFunctionName(execute_data);
-        ELOGF_ERROR(OTEL_GL(logger_), INSTRUMENTATION, "Unable to find prehook handler for 0x%X " PRsv "::" PRsv, hash, PRsvArg(cls), PRsvArg(func));
+        ELOG_ERROR(OTEL_GL(logger_), INSTRUMENTATION, "Unable to find prehook handler for 0x{:X} {}::{}", hash, cls, func);
     }
 }
 
@@ -865,7 +865,7 @@ void observerFcallEndHandler(zend_execute_data *execute_data, zval *retval) {
     EndHandlerRunningGuard endRunning{storage.endHandlerRunning, execute_data};
 
     auto hash = getClassAndFunctionHashFromExecuteData(execute_data);
-    ELOGF_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "observerFcallEndHandler hash 0x%X", hash);
+    ELOG_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "observerFcallEndHandler hash 0x{:X}", hash);
 
     auto samplingSuspension = notifyInferredSpansHookedFunction(true);
 
@@ -890,14 +890,14 @@ void observerFcallEndHandler(zend_execute_data *execute_data, zval *retval) {
                 handleAndReleaseHookException(EG(exception));
             } catch (std::exception const &e) {
                 auto [cls, func] = getClassAndFunctionName(execute_data);
-                ELOGF_CRITICAL(OTEL_GL(logger_), INSTRUMENTATION, "observerFcallEndHandler. Unable to call posthook for 0x%X " PRsv "::" PRsv ": '%s'", hash, PRsvArg(cls), PRsvArg(func), e.what());
+                ELOG_CRITICAL(OTEL_GL(logger_), INSTRUMENTATION, "observerFcallEndHandler. Unable to call posthook for 0x{:X} {}::{}: '{}'", hash, cls, func, e.what());
             }
         }
     }
 
     if (!hasAttrMeta && !callbacks) {
         auto [cls, func] = getClassAndFunctionName(execute_data);
-        ELOGF_ERROR(OTEL_GL(logger_), INSTRUMENTATION, "Unable to find posthook handler for 0x%X " PRsv "::" PRsv, hash, PRsvArg(cls), PRsvArg(func));
+        ELOG_ERROR(OTEL_GL(logger_), INSTRUMENTATION, "Unable to find posthook handler for 0x{:X} {}::{}", hash, cls, func);
     }
 }
 
@@ -933,7 +933,7 @@ zend_observer_fcall_handlers registerObserverHandlers(zend_execute_data *execute
 
     auto hash = getClassAndFunctionHashFromExecuteData(execute_data);
     if (hash == 0) {
-        ELOGF_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "registerObserverHandlers main scope");
+        ELOG_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "registerObserverHandlers main scope");
         return {nullptr, nullptr};
     }
 
@@ -942,7 +942,7 @@ zend_observer_fcall_handlers registerObserverHandlers(zend_execute_data *execute
         if (!callbacks) {
             if (OTEL_GL(logger_)->doesMeetsLevelCondition(LogLevel::logLevel_trace)) {
                 auto [cls, func] = getClassAndFunctionName(execute_data);
-                ELOGF_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "registerObserverHandlers hash: 0x%X " PRsv "::" PRsv ", not marked to be instrumented", hash, PRsvArg(cls), PRsvArg(func));
+                ELOG_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "registerObserverHandlers hash: 0x{:X} {}::{}, not marked to be instrumented", hash, cls, func);
             }
 
             // lookup for class interfaces
@@ -957,7 +957,7 @@ zend_observer_fcall_handlers registerObserverHandlers(zend_execute_data *execute
                     if (callbacks) {
                         if (OTEL_GL(logger_)->doesMeetsLevelCondition(LogLevel::logLevel_trace)) {
                             auto [cls, func] = getClassAndFunctionName(execute_data);
-                            ELOGF_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "registerObserverHandlers hash: 0x%X " PRsv "::" PRsv ", will be instrumented because interface 0x%X '" PRsv "' was marked to be instrumented", hash, PRsvArg(cls), PRsvArg(func), ifaceHash, PRzsArg(ce->interfaces[i]->name));
+                            ELOG_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "registerObserverHandlers hash: 0x{:X} {}::{}, will be instrumented because interface 0x{:X} '{}' was marked to be instrumented", hash, cls, func, ifaceHash, ifaceName);
                         }
                         // copy callbacks from interface storage hash to implementation hash
                         for (auto &item : *callbacks) {
@@ -1003,7 +1003,7 @@ zend_observer_fcall_handlers registerObserverHandlers(zend_execute_data *execute
                 reportAttributeEvaluationFailure(evaluator, execute_data, *metaOpt, false);
                 AttrHooksStorage::getInstance().store(func, std::move(*metaOpt));
                 haveAttrHook = true;
-                ELOGF_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "registerObserverHandlers hash: 0x%X registered attribute hook (#[WithSpan])", hash);
+                ELOG_DEBUG(OTEL_GL(logger_), INSTRUMENTATION, "registerObserverHandlers hash: 0x{:X} registered attribute hook (#[WithSpan])", hash);
             }
         }
     }
@@ -1019,7 +1019,7 @@ zend_observer_fcall_handlers registerObserverHandlers(zend_execute_data *execute
     }
 
     const ObservedHandlers required = requiredHandlers(callbacks, haveAttrHook, !isUserFunction);
-    ELOGF_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "registerObserverHandlers hash: 0x%X, havePreHooks: %d havePostHooks: %d haveAttrHook: %d", hash, required.begin, required.end, haveAttrHook);
+    ELOG_TRACE(OTEL_GL(logger_), INSTRUMENTATION, "registerObserverHandlers hash: 0x{:X}, havePreHooks: {:d} havePostHooks: {:d} haveAttrHook: {:d}", hash, required.begin, required.end, haveAttrHook);
 
     if (slot) {
         hooksStorage().setObservedFunction(slot, required);
