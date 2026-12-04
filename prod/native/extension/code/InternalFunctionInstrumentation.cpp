@@ -789,7 +789,7 @@ static bool skipHooksOfInternalFunction(zend_execute_data *execute_data) {
 }
 
 /// Adds the call to the calls whose end handler is running, removes it when the end handler returns. A call that is interrupted
-/// by a fatal error stays there.
+/// by a fatal error stays there until Zend runs its end handler again at shutdown, which removes it.
 class EndHandlerRunningGuard {
 public:
     EndHandlerRunningGuard(CallFrameSet &set, zend_execute_data *execute_data) : set_(set), executeData_(execute_data) {
@@ -856,7 +856,10 @@ void observerFcallBeginHandler(zend_execute_data *execute_data) {
 
 void observerFcallEndHandler(zend_execute_data *execute_data, zval *retval) {
     auto &storage = hooksStorage();
-    if (storage.endHandlerSkipped.remove(execute_data) || storage.endHandlerRunning.contains(execute_data)) {
+    // A frame in endHandlerRunning is one whose end handler was interrupted by a fatal error: Zend runs the end handlers of the calls it
+    // still considers open once more at shutdown (zend_observer_fcall_end_all), this is the only way in. The entry is removed here,
+    // nothing else would do it, and a later call that gets the same address must not be taken for this one.
+    if (storage.endHandlerSkipped.remove(execute_data) || storage.endHandlerRunning.remove(execute_data)) {
         return;
     }
     if (void const *slot = observerSlot(execute_data->func); slot && storage.isLate(slot) && !storage.begunFrames.remove(execute_data)) {
