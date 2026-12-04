@@ -85,7 +85,7 @@ static void otel_execute_internal(INTERNAL_FUNCTION_PARAMETERS) {
         }
     }
     zend_catch {
-        ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "{}: original call error", __FUNCTION__);
+        ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "{}: original call bailed out, re-raising", __FUNCTION__);
         // A bailout (a fatal error, the execution time limit) leaves the engine in a state that only the shutdown of the request can
         // deal with. Raise it again, so that the application behaves as it would without the agent.
         zend_bailout();
