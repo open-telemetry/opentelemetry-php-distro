@@ -6,8 +6,6 @@ if (PHP_VERSION_ID < 80200) {
     die('skip Internal function observers require PHP 8.2 or newer');
 }
 ?>
---XFAIL--
-the class is early-bound at compile time and copies the internal method with its original handler; instrumentation-ext observes internal functions so it does not depend on the order
 --INI--
 extension=/otel/opentelemetry_php_distro.so
 opentelemetry_distro.bootstrap_php_part_file={PWD}/../includes/bootstrap_mock.inc

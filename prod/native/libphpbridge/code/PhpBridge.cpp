@@ -398,9 +398,10 @@ void getScopeNameOrThis(zval *zv, zend_execute_data *execute_data) {
     bool isStatic = (func->common.fn_flags & ZEND_ACC_STATIC) != 0;
 
     // An internal method called through a closure (first-class callable, Closure::fromCallable): Zend replaces
-    // the receiver or called scope with the closure object, leaving the zval type unchanged. Ask the closure for the
-    // real ones.
-    if (func->type == ZEND_INTERNAL_FUNCTION && (ZEND_CALL_INFO(execute_data) & ZEND_CALL_CLOSURE) && Z_TYPE(execute_data->This) == IS_OBJECT &&
+    // the receiver or called scope with the closure object, leaving the zval type unchanged. It does so after the call,
+    // so that it is seen by the end observers (an instance method has it replaced from the start). The type is therefore not
+    // IS_OBJECT for a static method: only the pointer tells. Ask the closure for the real receiver or called scope.
+    if (func->type == ZEND_INTERNAL_FUNCTION && (ZEND_CALL_INFO(execute_data) & ZEND_CALL_CLOSURE) &&
         Z_OBJ(execute_data->This) == ZEND_CLOSURE_OBJECT(func)) {
         zend_object *closure = Z_OBJ(execute_data->This);
         zend_class_entry *calledScope = nullptr;
@@ -416,6 +417,13 @@ void getScopeNameOrThis(zval *zv, zend_execute_data *execute_data) {
                 return;
             }
         }
+        // The receiver zval holds the closure, not a class entry or a receiver, so the code below must not read it.
+        if (isStatic) {
+            ZVAL_STR_COPY(zv, func->common.scope->name);
+        } else {
+            ZVAL_NULL(zv);
+        }
+        return;
     }
 
     if (isStatic) {
