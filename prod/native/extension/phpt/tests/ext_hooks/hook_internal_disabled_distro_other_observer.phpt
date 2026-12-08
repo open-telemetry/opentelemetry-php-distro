@@ -13,7 +13,7 @@ extension=/otel/opentelemetry_php_distro.so
 opentelemetry_distro.enabled=0
 opentelemetry_distro.bootstrap_php_part_file={PWD}/../includes/bootstrap_mock.inc
 zend_test.observer.enabled=1
-zend_test.observer.show_output=0
+zend_test.observer.show_output=1
 zend_test.observer.observe_function_names=array_sum
 --FILE--
 <?php
@@ -26,6 +26,11 @@ hook(null, 'array_sum', pre: static fn () => print("pre array_sum\n"), post: sta
 
 echo array_sum([3, 4]), "\n";
 ?>
---EXPECT--
+--EXPECTF--
+%A<array_sum>
+</array_sum>
 3
+%A
+<array_sum>
+</array_sum>
 7
