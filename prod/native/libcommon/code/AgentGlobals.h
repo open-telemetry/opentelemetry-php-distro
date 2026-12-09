@@ -86,6 +86,9 @@ public:
     std::shared_ptr<RequestScope> requestScope_;
 
     std::shared_ptr<coordinator::WorkerRegistrar> workerRegistrar_;
+
+    bool threadStartupDone_ = false;
+    bool threadActive_ = false; // set by threadStartup() when the extension is supported, enabled and configured for this thread
 };
 
 } // namespace opentelemetry::php

@@ -1,0 +1,115 @@
+#include "ProcessState.h"
+
+#include "AutoZval.h"
+#include "CommonUtils.h"
+#include "ConfigurationSnapshot.h"
+#include "Logger.h"
+#include "PhpBridge.h"
+#include "PhpBridgeInterface.h"
+#include "ResourceDetector.h"
+#include "SigSegvHandler.h"
+#include "VendorCustomizationsInterface.h"
+#include "config/OptionValueProvider.h"
+#include "coordinator/CoordinatorConfigurationProvider.h"
+#include "coordinator/CoordinatorProcess.h"
+#include "coordinator/CoordinatorSharedDataQueue.h"
+#include "os/OsUtils.h"
+
+#include <main/php.h>
+#include <main/php_ini.h>
+
+#include <mutex>
+#include <string.h>
+#include <unistd.h>
+
+namespace opentelemetry::php {
+
+namespace {
+
+std::mutex processStateMutex;
+std::shared_ptr<ProcessState> processState;
+
+void forkCoordinatorProcess(std::shared_ptr<LoggerInterface> logger, std::function<void(ConfigurationSnapshot const &)> loggerConfigUpdateFunc, std::shared_ptr<coordinator::CoordinatorSharedDataQueue> shareDataQueue, std::shared_ptr<config::OptionValueProvider> optionValueProvider, std::shared_ptr<coordinator::CoordinatorConfigurationProvider> coordinatorConfigProvider, std::shared_ptr<PhpBridgeInterface> phpBridge) {
+    auto parentProcessId = getpid();
+    auto processId = fork();
+    if (processId < 0) {
+        if (logger) {
+            ELOG_DEBUG(logger, COORDINATOR, "CoordinatorProcess: fork() failed: {} ({})", strerror(errno), errno);
+        }
+    } else if (processId == 0) {
+        ELOG_DEBUG(logger, COORDINATOR, "CoordinatorProcess starting collector process");
+        registerSigSegvHandler(logger.get());
+
+        auto resourceDetector = std::make_shared<ResourceDetector>(std::move(phpBridge));
+
+        coordinator::CoordinatorProcess(parentProcessId, processId, logger, loggerConfigUpdateFunc, ::getVendorCustomizations ? ::getVendorCustomizations() : nullptr, optionValueProvider, std::move(shareDataQueue), coordinatorConfigProvider, std::move(resourceDetector)).start();
+        ELOG_DEBUG(logger, COORDINATOR, "CoordinatorProcess: collector process is going to finish");
+        std::exit(0);
+    } else {
+        if (logger) {
+            ELOG_DEBUG(logger, COORDINATOR, "CoordinatorProcess parent process continues initialization");
+        }
+    }
+}
+
+} // namespace
+
+std::shared_ptr<ProcessState> ProcessState::ensure() {
+    std::lock_guard<std::mutex> lock(processStateMutex);
+    if (processState) {
+        return processState;
+    }
+
+    std::shared_ptr<ProcessState> state(new ProcessState());
+
+    auto logSinkStdErr = std::make_shared<LoggerSinkStdErr>();
+    auto logSinkSysLog = std::make_shared<LoggerSinkSysLog>();
+    auto logSinkFile = std::make_shared<LoggerSinkFile>();
+
+    state->logger_ = std::make_shared<Logger>(std::vector<std::shared_ptr<LoggerSinkInterface>>{logSinkStdErr, logSinkSysLog, logSinkFile});
+
+    state->loggerConfigUpdateFunc_ = [logger = state->logger_, stderrsink = logSinkStdErr, syslogsink = logSinkSysLog, filesink = logSinkFile](ConfigurationSnapshot const &cfg) {
+        stderrsink->setLevel(cfg.log_level_stderr);
+        syslogsink->setLevel(cfg.log_level_syslog);
+        if (filesink) {
+            if (cfg.log_file.empty()) {
+                filesink->setLevel(LogLevel::logLevel_off);
+            } else {
+                filesink->setLevel(cfg.log_level_file);
+                filesink->reopen(opentelemetry::utils::getParameterizedString(cfg.log_file));
+            }
+        }
+
+        logger->setLogFeatures(opentelemetry::utils::parseLogFeatures(logger, cfg.log_features));
+    };
+
+    ELOGF_DEBUG(state->logger_, MODULE, "%s: process state creation; parent PID: %d", __FUNCTION__, static_cast<int>(opentelemetry::osutils::getParentProcessId()));
+
+    state->sharedDataQueue_ = std::make_shared<coordinator::CoordinatorSharedDataQueue>(state->logger_);
+    state->coordinatorConfigProvider_ = std::make_shared<coordinator::CoordinatorConfigurationProvider>(state->logger_);
+
+    state->optionValueProvider_ = std::make_shared<config::OptionValueProvider>([](std::string_view iniName) -> std::optional<std::string> {
+        auto val = cfg_get_entry(iniName.data(), iniName.length());
+
+        AutoZval autoZval(val);
+        auto optStringView = autoZval.getOptStringView();
+        if (!optStringView.has_value()) {
+            return std::nullopt;
+        }
+
+        return std::string(*optStringView);
+    });
+
+    // The coordinator process gets its own bridge instance; the one used by thread globals is created per thread.
+    forkCoordinatorProcess(state->logger_, state->loggerConfigUpdateFunc_, state->sharedDataQueue_, state->optionValueProvider_, state->coordinatorConfigProvider_, std::make_shared<PhpBridge>(state->logger_));
+
+    processState = std::move(state);
+    return processState;
+}
+
+void ProcessState::processShutdown() {
+    std::lock_guard<std::mutex> lock(processStateMutex);
+    processState.reset();
+}
+
+} // namespace opentelemetry::php
