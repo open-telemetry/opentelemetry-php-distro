@@ -141,6 +141,7 @@ PHP_VERSIONS=(${PROJECT_PROPERTIES_SUPPORTED_PHP_VERSIONS//[()]/})
 
 for PHP_VERSION in "${PHP_VERSIONS[@]}"; do
     create_conan_package "php-headers-${PHP_VERSION}" "${PROJECT_PROPERTIES_PHP_HEADERS_VERSION}" "php-headers"
+    create_conan_package "php-headers-${PHP_VERSION}_zts" "${PROJECT_PROPERTIES_PHP_HEADERS_VERSION}" "php-headers"
 done
 
 

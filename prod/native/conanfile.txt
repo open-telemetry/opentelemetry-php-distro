@@ -10,6 +10,11 @@ php-headers-83/2.0
 php-headers-84/2.0
 php-headers-85/2.0
 php-headers-86/2.0
+php-headers-82_zts/2.0
+php-headers-83_zts/2.0
+php-headers-84_zts/2.0
+php-headers-85_zts/2.0
+php-headers-86_zts/2.0
 nlohmann_json/3.12.0
 
 [layout]
