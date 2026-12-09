@@ -14,6 +14,10 @@ If `open_basedir` is enabled in `php.ini`, the distro installation path must be 
 
 Running with `xdebug` is not recommended in production and may cause stability or memory issues in instrumented processes.
 
+## ionCube Loader
+
+When the ionCube Loader is loaded, PHP can abort with `zend_mm_heap corrupted` at the start of every request. To work around it, set `OTEL_PHP_EARLY_RINIT_MODULES=ionCube Loader` (or `opentelemetry_distro.early_rinit_modules=ionCube Loader` in `php.ini`). Use the name listed under `[PHP Modules]` in `php -m` (`ionCube Loader`), not the one under `[Zend Modules]` (`the ionCube PHP Loader`). The option is experimental, see [Configuration](../reference/configuration.md#supportability).
+
 ## File-based configuration (`OTEL_CONFIG_FILE`)
 
 When using file-based (declarative) configuration:

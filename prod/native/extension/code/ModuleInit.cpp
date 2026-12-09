@@ -9,6 +9,7 @@
 #include "ConfigurationSnapshot.h"
 #include "coordinator/CoordinatorConfigurationProvider.h"
 #include "ForkHandler.h"
+#include "EarlyModuleRinit.h"
 #include "Hooking.h"
 #include "InternalFunctionInstrumentation.h"
 #include "ModuleIniEntries.h"
@@ -49,6 +50,8 @@ void logStartupPreamble(opentelemetry::php::LoggerInterface *logger) {
 }
 
 void moduleInit(int moduleType, int moduleNumber) {
+    opentelemetry::php::EarlyModuleRinit::getInstance().reset();
+
     auto const &sapi = *OTEL_G(globals)->sapi_;
     auto globals = OTEL_G(globals);
 
@@ -98,6 +101,8 @@ void moduleInit(int moduleType, int moduleNumber) {
 
     // Registering fork handlers in module init to ensure that we will handle all forks properly - even those triggered before request start (e.g. in MINIT of other extensions) or when fpm/apache spawns worker processes. We cannot be sure that some of the classes implementing ForkableInterface will not start thread before request start.
     registerCallbacksToHandleFork();
+
+    opentelemetry::php::EarlyModuleRinit::getInstance().scheduleResolve(EAPM_CFG(early_rinit_modules), "opentelemetry_distro", globals->logger_);
 }
 
 void moduleShutdown( int moduleType, int moduleNumber ) {
