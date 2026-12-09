@@ -279,3 +279,29 @@ function get_nts_php_docker_image() {
             ;;
     esac
 }
+
+# Prints the docker image to use for running the distro with the given PHP version built as ZTS (thread safe).
+# The official php:8.6-* images are ZTS by default, for the older versions ZTS has its own -zts variants.
+#   $1 - PHP version, dot separated (e.g. 8.5)
+#   $2 - libc: glibc | musl
+function get_zts_php_docker_image() {
+    local PHP_version_dot_separated="${1:?}"
+    local libc="${2:?}"
+
+    case "${PHP_version_dot_separated}" in
+        8.6)
+            if [[ "${libc}" == "musl" ]]; then
+                echo "php:${PHP_version_dot_separated}-alpine"
+            else
+                echo "php:${PHP_version_dot_separated}-cli"
+            fi
+            ;;
+        *)
+            if [[ "${libc}" == "musl" ]]; then
+                echo "php:${PHP_version_dot_separated}-zts-alpine"
+            else
+                echo "php:${PHP_version_dot_separated}-zts"
+            fi
+            ;;
+    esac
+}
