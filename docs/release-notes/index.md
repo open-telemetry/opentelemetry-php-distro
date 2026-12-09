@@ -1,4 +1,10 @@
-## Unreleased
+## 0.9.0
+
+### This release is based on the following OpenTelemetry PHP packages:
+
+- [open-telemetry/api 1.12.0](https://packagist.org/packages/open-telemetry/api#1.12.0)
+- [open-telemetry/sdk 1.17.0](https://packagist.org/packages/open-telemetry/sdk#1.17.0)
+- [open-telemetry/context 1.6.0](https://packagist.org/packages/open-telemetry/context#1.6.0)
 
 ### Breaking changes
 
@@ -19,6 +25,7 @@
 - fix: the called class name passed to hooks of static methods is no longer over-freed, and hooks of internal methods called through a closure receive the bound object. (#177)
 - fix: closures with different `#[WithSpan]` attributes, and a trait method used by classes with different attributes, no longer share metadata (span name, kind, attributes). `#[WithSpan]` also applies when the function is called through `$obj->method(...)`, `Closure::fromCallable()` or `function(...)`. (#177)
 - fix: `#[WithSpan]` and `#[SpanAttribute]`: exceptions and `exit()` raised while evaluating attribute arguments no longer reach the application, attributes declared on interface methods are applied to the implementation, variadic, extra and by-reference arguments are supported, values of `#[SpanAttribute]` that are not valid attribute values (null, objects) are skipped, and an invalid `SpanAttribute` name drops the attribute instead of renaming it. (#177)
+- chore: add a pull request template. (#184)
 
 ## 0.8.0
 
