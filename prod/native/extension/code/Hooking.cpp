@@ -30,7 +30,8 @@ void otel_observer_error_cb(int type, zend_string *error_filename, uint32_t erro
     std::string_view msg = message && ZSTR_VAL(message) ? std::string_view{ZSTR_VAL(message), ZSTR_LEN(message)} : std::string_view{};
 
     ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "otel_observer_error_cb type: {}, fn: {}:{}, msg: {} ED: {}", type, fileName, error_lineno, msg, static_cast<void const *>(EG(current_execute_data)));
-    static bool errorHandling = false;
+    // reentrancy guard, per thread (ZTS)
+    static thread_local bool errorHandling = false;
     if (errorHandling) {
         ELOG_WARNING(OTEL_G(globals)->logger_, HOOKS, "otel_observer_error_cb detected error handler loop, skipping error handler");
         return;
@@ -117,13 +118,11 @@ static zend_op_array *otel_compile_file(zend_file_handle *file_handle, int type)
 }
 
 void Hooking::enableInferredSpansHooks() {
-    if (inferredSpansHooksInstalled_) {
-        return;
-    }
-    ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "Hooked into zend_execute_internal and zend_interrupt_function");
-    zend_execute_internal = otel_execute_internal;
-    zend_interrupt_function = otel_interrupt_function;
-    inferredSpansHooksInstalled_ = true;
+    std::call_once(inferredSpansHooksOnce_, []() {
+        ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "Hooked into zend_execute_internal and zend_interrupt_function");
+        zend_execute_internal = otel_execute_internal;
+        zend_interrupt_function = otel_interrupt_function;
+    });
 }
 
 void Hooking::replaceHooks(bool enableInferredSpansHook, bool enableDepenecyAutoloaderGuard) {

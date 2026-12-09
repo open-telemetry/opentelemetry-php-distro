@@ -45,7 +45,8 @@ std::vector<PhpBridge::phpExtensionInfo_t> PhpBridge::getExtensionList() const {
 }
 
 
-static std::string *phpInfoTempBuffer = nullptr;
+// Per thread: the PHP output handler runs on the thread that called php_print_info() (relevant for ZTS)
+static thread_local std::string *phpInfoTempBuffer = nullptr;
 
 static void phpInfoToStringOutputHandler(char *output, size_t output_len, char **handled_output, size_t *handled_output_len, int mode) {
     if (output && phpInfoTempBuffer) {
@@ -56,7 +57,7 @@ static void phpInfoToStringOutputHandler(char *output, size_t output_len, char *
 }
 
 // be aware that this function can be only called in request scope and can contain request and process metadata and secrets
-// function is not thread safe - use static global buffer pointer
+// the output buffer pointer is thread_local, so the function can be called from different threads (it is called once per worker group for diagnostics anyway)
 std::string PhpBridge::getPhpInfo() const {
     if (php_output_start_internal(ZEND_STRL("otel_phpinfo_dump"), phpInfoToStringOutputHandler, 0, PHP_OUTPUT_HANDLER_STDFLAGS) != SUCCESS) {
         return {};
