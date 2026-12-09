@@ -135,7 +135,7 @@ __attribute__ ((visibility("default"))) opentelemetry::loader::phpdata::zend_mod
 
     if (isThreadSafe) {
         LOG_TO_SYSLOG_AND_STDERR("Thread Safe mode (ZTS) is not supported by OpenTelemetry PHP distribution\n");
-        return &otel_distro_loader_module_entry; // unsupported thread safe mode
+        return &otel_distro_loader_module_entry; // unsupported thread safe mode (the ZTS library opentelemetry_php_distro_<ver>_zts.so is selected below, once this check is removed)
     }
 
     // get path to libraries
@@ -150,6 +150,9 @@ __attribute__ ((visibility("default"))) opentelemetry::loader::phpdata::zend_mod
 
     auto agentLibrary = (loaderLibraryPath/"opentelemetry_php_distro_"sv);
     agentLibrary += std::to_string(phpVersion);
+    if (isThreadSafe) {
+        agentLibrary += "_zts"sv;
+    }
     agentLibrary += ".so"sv;
 
     void *agentHandle = dlopen(agentLibrary.c_str(), RTLD_LAZY | RTLD_GLOBAL);
