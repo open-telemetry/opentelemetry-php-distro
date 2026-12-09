@@ -23,6 +23,7 @@
 #include "ModuleFunctions.h"
 #include "PhpBridge.h"
 #include "PhpBridgeInterface.h"
+#include "ProcessState.h"
 #include "Hooking.h"
 #include "RequestScope.h"
 #include "ResourceDetector.h"
@@ -38,6 +39,8 @@ ZEND_DECLARE_MODULE_GLOBALS( opentelemetry_distro )
 #endif
 
 PHP_RINIT_FUNCTION(opentelemetry_distro) {
+    opentelemetry::php::threadStartup();
+
     OTEL_G(globals)->requestScope_->onRequestInit();
 
     // Install inferred spans hooks if enabled (handles remote config enabling after MINIT)
@@ -64,94 +67,40 @@ PHP_MINFO_FUNCTION(opentelemetry_distro) {
 
 namespace opentelemetry::php {
 
-void forkCoordinatorProcess(std::shared_ptr<opentelemetry::php::LoggerInterface> logger, std::function<void(opentelemetry::php::ConfigurationSnapshot const &)> loggerConfigUpdateFunc, std::shared_ptr<coordinator::CoordinatorSharedDataQueue> shareDataQueue, std::shared_ptr<opentelemetry::php::config::OptionValueProvider> optionValueProvider, std::shared_ptr<coordinator::CoordinatorConfigurationProvider> coordinatorConfigProvider, std::shared_ptr<PhpBridgeInterface> phpBridge) {
-    auto parentProcessId = getpid();
-    auto processId = fork();
-    if (processId < 0) {
-        if (logger) {
-            ELOG_DEBUG(logger, COORDINATOR, "CoordinatorProcess: fork() failed: {} ({})", strerror(errno), errno);
-        }
-    } else if (processId == 0) {
-        ELOG_DEBUG(logger, COORDINATOR, "CoordinatorProcess starting collector process");
-        registerSigSegvHandler(logger.get());
+// Per-thread state (NTS: the only instance; ZTS: one per thread). Process-wide state comes from ProcessState.
+static AgentGlobals *createThreadGlobals(std::shared_ptr<ProcessState> const &processState) {
+    auto const &logger = processState->logger_;
+    auto phpBridge = std::make_shared<PhpBridge>(logger);
 
-        auto resourceDetector = std::make_shared<opentelemetry::php::ResourceDetector>(std::move(phpBridge));
+    auto hooksStorage = std::make_shared<InstrumentedFunctionHooksStorage_t>();
 
-        opentelemetry::php::coordinator::CoordinatorProcess(parentProcessId, processId, logger, loggerConfigUpdateFunc, ::getVendorCustomizations ? ::getVendorCustomizations() : nullptr, optionValueProvider, std::move(shareDataQueue), coordinatorConfigProvider, std::move(resourceDetector)).start();
-        ELOG_DEBUG(logger, COORDINATOR, "CoordinatorProcess: collector process is going to finish");
-        std::exit(0);
-    } else {
-        if (logger) {
-            ELOG_DEBUG(logger, COORDINATOR, "CoordinatorProcess parent process continues initialization");
-        }
-    }
-}
-
-} // namespace opentelemetry::php
-
-static PHP_GINIT_FUNCTION(opentelemetry_distro) {
-    //TODO for ZTS logger must be initialized in MINIT! (share fd between threads) - different lifecycle
-
-    auto logSinkStdErr = std::make_shared<opentelemetry::php::LoggerSinkStdErr>();
-    auto logSinkSysLog = std::make_shared<opentelemetry::php::LoggerSinkSysLog>();
-    auto logSinkFile = std::make_shared<opentelemetry::php::LoggerSinkFile>();
-
-    auto logger = std::make_shared<opentelemetry::php::Logger>(std::vector<std::shared_ptr<opentelemetry::php::LoggerSinkInterface>>{logSinkStdErr, logSinkSysLog, logSinkFile});
-
-    auto loggerConfigUpdateFunc = [logger = logger, stderrsink = logSinkStdErr, syslogsink = logSinkSysLog, filesink = logSinkFile](opentelemetry::php::ConfigurationSnapshot const &cfg) {
-        stderrsink->setLevel(cfg.log_level_stderr);
-        syslogsink->setLevel(cfg.log_level_syslog);
-        if (filesink) {
-            if (cfg.log_file.empty()) {
-                filesink->setLevel(LogLevel::logLevel_off);
-            } else {
-                filesink->setLevel(cfg.log_level_file);
-                filesink->reopen(opentelemetry::utils::getParameterizedString(cfg.log_file));
-            }
-        }
-
-        logger->setLogFeatures(opentelemetry::utils::parseLogFeatures(logger, cfg.log_features));
-    };
-
-    ELOGF_DEBUG(logger, MODULE, "%s: GINIT called; parent PID: %d", __FUNCTION__, static_cast<int>(opentelemetry::osutils::getParentProcessId()));
-    opentelemetry_distro_globals->globals = nullptr;
-
-    auto shareDataQueue = std::make_shared<opentelemetry::php::coordinator::CoordinatorSharedDataQueue>(logger);
-    auto coordinatorConfigProvider = std::make_shared<opentelemetry::php::coordinator::CoordinatorConfigurationProvider>(logger);
-
-    auto phpBridge = std::make_shared<opentelemetry::php::PhpBridge>(logger);
-
-    auto optionValueProvider = std::make_shared<opentelemetry::php::config::OptionValueProvider>([](std::string_view iniName) -> std::optional<std::string> {
-        auto val = cfg_get_entry(iniName.data(), iniName.length());
-
-        opentelemetry::php::AutoZval autoZval(val);
-        auto optStringView = autoZval.getOptStringView();
-        if (!optStringView.has_value()) {
-            return std::nullopt;
-        }
-
-        return std::string(*optStringView);
-    });
-
-    forkCoordinatorProcess(logger, loggerConfigUpdateFunc, shareDataQueue, optionValueProvider, coordinatorConfigProvider, phpBridge);
-
-    auto hooksStorage = std::make_shared<opentelemetry::php::InstrumentedFunctionHooksStorage_t>();
-
-    auto inferredSpans = std::make_shared<opentelemetry::php::InferredSpans>([interruptFlag = reinterpret_cast<void *>(&EG(vm_interrupt))]() {
+    auto inferredSpans = std::make_shared<InferredSpans>([interruptFlag = reinterpret_cast<void *>(&EG(vm_interrupt))]() {
 #if PHP_VERSION_ID >= 80200
         zend_atomic_bool_store_ex(reinterpret_cast<zend_atomic_bool *>(interruptFlag), true);
 #else
         *static_cast<zend_bool *>(interruptFlag) = 1;
 #endif
-    }, [phpBridge](opentelemetry::php::InferredSpans::time_point_t requestTime, opentelemetry::php::InferredSpans::time_point_t now) {
+    }, [phpBridge](InferredSpans::time_point_t requestTime, InferredSpans::time_point_t now) {
         phpBridge->callInferredSpans(now - requestTime);
     });
 
     try {
-        opentelemetry_distro_globals->globals = new opentelemetry::php::AgentGlobals(logger, loggerConfigUpdateFunc, std::move(phpBridge), std::move(hooksStorage), std::move(inferredSpans), std::move(shareDataQueue), std::move(coordinatorConfigProvider), std::move(optionValueProvider));
+        return new AgentGlobals(logger, processState->loggerConfigUpdateFunc_, std::move(phpBridge), std::move(hooksStorage), std::move(inferredSpans), processState->sharedDataQueue_, processState->coordinatorConfigProvider_, processState->optionValueProvider_);
     } catch (std::exception const &e) {
         ELOGF_CRITICAL(logger, MODULE, "Unable to allocate AgentGlobals. '%s'", e.what());
     }
+    return nullptr;
+}
+
+} // namespace opentelemetry::php
+
+static PHP_GINIT_FUNCTION(opentelemetry_distro) {
+    opentelemetry_distro_globals->globals = nullptr;
+
+    auto processState = opentelemetry::php::ProcessState::ensure();
+    ELOGF_DEBUG(processState->logger_, MODULE, "%s: GINIT called; parent PID: %d", __FUNCTION__, static_cast<int>(opentelemetry::osutils::getParentProcessId()));
+
+    opentelemetry_distro_globals->globals = opentelemetry::php::createThreadGlobals(processState);
 }
 
 PHP_GSHUTDOWN_FUNCTION(opentelemetry_distro) {
@@ -186,7 +135,7 @@ PHP_MINIT_FUNCTION(opentelemetry_distro) {
     REGISTER_LONG_CONSTANT("OTEL_PHP_LOG_LEVEL_DEBUG", logLevel_debug, CONST_CS | CONST_PERSISTENT);
     REGISTER_LONG_CONSTANT("OTEL_PHP_LOG_LEVEL_TRACE", logLevel_trace, CONST_CS | CONST_PERSISTENT);
 
-    opentelemetry::php::moduleInit(type, module_number);
+    opentelemetry::php::processStartup(type, module_number);
 
     if (OTEL_G(globals)->config_->get().opentelemetry_extension_emulation_enabled) {
         if (OTEL_G(globals)->config_->get().scoped_deps_enabled) {
@@ -202,7 +151,8 @@ PHP_MINIT_FUNCTION(opentelemetry_distro) {
 }
 
 PHP_MSHUTDOWN_FUNCTION(opentelemetry_distro) {
-    opentelemetry::php::moduleShutdown(type, module_number);
+    opentelemetry::php::processShutdown(type, module_number);
+    opentelemetry::php::ProcessState::processShutdown();
     return SUCCESS;
 }
 

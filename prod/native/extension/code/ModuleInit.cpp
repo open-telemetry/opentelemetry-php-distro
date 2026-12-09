@@ -48,22 +48,23 @@ void logStartupPreamble(opentelemetry::php::LoggerInterface *logger) {
     ELOGF_NF(logger, level, "%*s%s", -colWidth, "Process environment:", opentelemetry::utils::sanitizeKeyValueString("OTEL_EXPORTER_OTLP_HEADERS", opentelemetry::osutils::getProcessEnvironment()).c_str());
 }
 
-void moduleInit(int moduleType, int moduleNumber) {
-    auto const &sapi = *OTEL_G(globals)->sapi_;
+// Per-thread startup. Idempotent: NTS and the main ZTS thread run it from MINIT, other ZTS threads from RINIT.
+void threadStartup() {
     auto globals = OTEL_G(globals);
+    if (!globals || globals->threadStartupDone_) {
+        return;
+    }
+    globals->threadStartupDone_ = true;
 
-    opentelemetry::php::registerIniEntries(OTEL_GL(logger_).get(), moduleNumber);
+    auto const &sapi = *globals->sapi_;
+
     globals->configManager_->update();
     globals->config_->update();
 
-    ELOGF_DEBUG(globals->logger_, MODULE, "%s entered: moduleType: %d, moduleNumber: %d, parent PID: %d, SAPI: %s (%d) is %s", __FUNCTION__, moduleType, moduleNumber, static_cast<int>(opentelemetry::osutils::getParentProcessId()), sapi.getName().data(), static_cast<uint8_t>(sapi.getType()), sapi.isSupported() ? "supported" : "unsupported");
+    ELOGF_DEBUG(globals->logger_, MODULE, "%s entered: parent PID: %d, SAPI: %s (%d) is %s", __FUNCTION__, static_cast<int>(opentelemetry::osutils::getParentProcessId()), sapi.getName().data(), static_cast<uint8_t>(sapi.getType()), sapi.isSupported() ? "supported" : "unsupported");
     if (!sapi.isSupported()) {
         return;
     }
-
-    registerSigSegvHandler(globals->logger_.get());
-
-    logStartupPreamble(globals->logger_.get());
 
     if (!EAPM_CFG(enabled)) {
         ELOGF_INFO(globals->logger_, MODULE, "Extension is disabled");
@@ -83,11 +84,37 @@ void moduleInit(int moduleType, int moduleNumber) {
 
     globals->coordinatorConfigProvider_->triggerUpdateIfChanged();
 
+    globals->bridge_->enableScopedNamespaces(globals->config_->get().scoped_deps_enabled);
+
+    globals->threadActive_ = true;
+}
+
+// Process-wide startup, once per process, from MINIT.
+void processStartup(int moduleType, int moduleNumber) {
+    auto globals = OTEL_G(globals);
+    auto const &sapi = *globals->sapi_;
+
+    opentelemetry::php::registerIniEntries(OTEL_GL(logger_).get(), moduleNumber);
+
+    // MINIT runs on the main thread: finish its per-thread startup now (needs INI entries registered above).
+    threadStartup();
+
+    ELOGF_DEBUG(globals->logger_, MODULE, "%s entered: moduleType: %d, moduleNumber: %d", __FUNCTION__, moduleType, moduleNumber);
+    if (!sapi.isSupported()) {
+        return;
+    }
+
+    registerSigSegvHandler(globals->logger_.get());
+
+    logStartupPreamble(globals->logger_.get());
+
+    if (!globals->threadActive_) {
+        return;
+    }
+
     ELOGF_DEBUG(globals->logger_, MODULE, "MINIT Replacing hooks");
     opentelemetry::php::Hooking::getInstance().fetchOriginalHooks();
     opentelemetry::php::Hooking::getInstance().replaceHooks(globals->config_->get().inferred_spans_enabled, globals->config_->get().dependency_autoloader_guard_enabled);
-
-    globals->bridge_->enableScopedNamespaces(globals->config_->get().scoped_deps_enabled);
 
     zend_observer_activate();
     opentelemetry::php::registerObserver();
@@ -100,8 +127,8 @@ void moduleInit(int moduleType, int moduleNumber) {
     registerCallbacksToHandleFork();
 }
 
-void moduleShutdown( int moduleType, int moduleNumber ) {
-    ELOG_DEBUG(OTEL_G(globals)->logger_, MODULE, "moduleShutdown");
+void processShutdown(int moduleType, int moduleNumber) {
+    ELOG_DEBUG(OTEL_G(globals)->logger_, MODULE, "processShutdown");
 
     if (!OTEL_G(globals)->sapi_->isSupported()) {
         return;
