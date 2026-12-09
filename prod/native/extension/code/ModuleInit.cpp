@@ -90,7 +90,7 @@ void moduleInit(int moduleType, int moduleNumber) {
     globals->bridge_->enableScopedNamespaces(globals->config_->get().scoped_deps_enabled);
 
     zend_observer_activate();
-    zend_observer_fcall_register(opentelemetry::php::registerObserverHandlers);
+    opentelemetry::php::registerObserver();
 
     if (php_check_open_basedir_ex(OTEL_GL(config_)->get(&opentelemetry::php::ConfigurationSnapshot::bootstrap_php_part_file).c_str(), false) != 0) {
         ELOGF_WARNING(globals->logger_, MODULE, "OpenTelemetry PHP distro bootstrap file (%s) is located outside of paths allowed by open_basedir ini setting.", OTEL_GL(config_)->get(&opentelemetry::php::ConfigurationSnapshot::bootstrap_php_part_file).c_str());

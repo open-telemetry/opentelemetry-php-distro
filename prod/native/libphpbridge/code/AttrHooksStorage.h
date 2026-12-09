@@ -37,7 +37,7 @@ namespace opentelemetry::php {
 //
 // TODO: ZTS — concurrent store() and find() are not thread-safe.
 //       Add std::shared_mutex when ZTS support is needed (same caveat as
-//       InternalFunctionInstrumentationStorage).
+//       the other per-request storages).
 class AttrHooksStorage {
 public:
     static AttrHooksStorage &getInstance() {
