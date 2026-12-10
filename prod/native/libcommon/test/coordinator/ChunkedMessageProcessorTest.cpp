@@ -199,6 +199,7 @@ TEST(ChunkedMessageProcessorThreadsTest, MultiChunkMessagesFromManyThreadsArrive
     std::atomic<bool> sendersDone{false};
     std::atomic<size_t> exceptions{0};
 
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
     std::thread receiver([&] {
         char buffer[CoordinatorSharedDataQueue::maxMqPayloadSize];
         for (;;) {
@@ -207,7 +208,8 @@ TEST(ChunkedMessageProcessorThreadsTest, MultiChunkMessagesFromManyThreadsArrive
             } catch (std::exception const &) {
                 ++exceptions;
             }
-            if (sendersDone.load() && received.load() + exceptions.load() >= sentOk.load()) {
+            // a message whose chunk was dropped by a full queue never completes, so do not wait for it forever
+            if (sendersDone.load() && (received.load() + exceptions.load() >= sentOk.load() || std::chrono::steady_clock::now() > deadline)) {
                 break;
             }
         }
@@ -231,16 +233,11 @@ TEST(ChunkedMessageProcessorThreadsTest, MultiChunkMessagesFromManyThreadsArrive
         s.join();
     }
     sendersDone = true;
-    // a message whose chunk was dropped by a full queue never completes; do not wait forever
-    std::thread watchdog([&] {
-        std::this_thread::sleep_for(std::chrono::seconds(20));
-        sentOk = 0;
-    });
     receiver.join();
-    watchdog.detach();
 
     EXPECT_EQ(exceptions.load(), 0u) << "sendFailed: " << sendFailed.load();
     EXPECT_EQ(badPayload.load(), 0u);
+    EXPECT_EQ(received.load(), sentOk.load()) << "sendFailed: " << sendFailed.load();
 }
 
 TEST(ChunkedMessageProcessorThreadsTest, EnqueueReportsFullQueue) {

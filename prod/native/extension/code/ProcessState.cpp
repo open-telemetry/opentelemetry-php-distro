@@ -120,11 +120,16 @@ std::shared_ptr<ProcessState> ProcessState::ensure() {
 }
 
 void ProcessState::setSdkEnvironment() {
-    static std::once_flag once;
-    std::call_once(once, [] {
-        // Unset COMPOSER_DEV_MODE would be needed if OTel SDK's ComposerHandler::isRunning() returned true (it skips SdkAutoloader::autoload()). Currently the test infrastructure handles it.
+    // Once per process, but a forked worker (e.g. PHP-FPM clears the environment of its workers) is a new process, so it is tracked by pid.
+    // Unset COMPOSER_DEV_MODE would be needed if OTel SDK's ComposerHandler::isRunning() returned true (it skips SdkAutoloader::autoload()). Currently the test infrastructure handles it.
+    static std::mutex mutex;
+    static pid_t pidOfLastSet = 0;
+    std::lock_guard<std::mutex> lock(mutex);
+    const pid_t currentPid = ::getpid();
+    if (pidOfLastSet != currentPid) {
         ::setenv("OTEL_PHP_AUTOLOAD_ENABLED", "true", 1);
-    });
+        pidOfLastSet = currentPid;
+    }
 }
 
 void ProcessState::processShutdown() {

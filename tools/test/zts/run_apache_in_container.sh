@@ -62,7 +62,7 @@ COMPLETE_REQUESTS=$(grep -a 'Complete requests' /tmp/ab.out | awk '{print $3}')
 COMPLETE_REQUESTS=${COMPLETE_REQUESTS:-0}
 THREAD_STARTUPS=$(count 'threadStartup entered')
 GSHUTDOWNS=$(count 'GSHUTDOWN called')
-CRASHES=$(grep -a -c -i 'segmentation|exit signal|terminate called|assertion' "${APACHE_LOG}")
+CRASHES=$(grep -a -c -i -E 'segmentation|exit signal|terminate called|assertion' "${APACHE_LOG}")
 # Dropped telemetry because the coordinator queue is full is a known overload effect, reported as a number but not a failure
 DROPS=$(count 'failed to send chunked message|Dropping payload|failed to send EstablishConnectionCommand')
 PROBLEMS=$(grep -a -E '\[WARNING \]|\[ERROR   \]|\[CRITICAL\]' "${APACHE_LOG}" | grep -a -v -c -E 'failed to send chunked message|Dropping payload|failed to send EstablishConnectionCommand')

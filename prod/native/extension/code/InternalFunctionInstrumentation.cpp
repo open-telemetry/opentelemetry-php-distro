@@ -298,7 +298,7 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
         // a key that a call cannot hold (negative ones included) is not an argument, the others are still applied
         if (index >= std::numeric_limits<uint32_t>::max()) {
             // a hook that keeps returning it would fill the log: the first one is a warning, the next ones are for debugging
-            static bool warnedAboutKey = false;
+            static thread_local bool warnedAboutKey = false;
             ELOG(OTEL_GL(logger_), warnedAboutKey ? LogLevel::logLevel_debug : LogLevel::logLevel_warning, INSTRUMENTATION, "argsPostProcessing: ignoring the key {} of the arguments returned by the pre hook, it is not a valid argument index", static_cast<long>(index));
             warnedAboutKey = true;
             continue;
@@ -336,7 +336,7 @@ void argsPostProcessing(AutoZval &functionArgs, AutoZval &returnValue) {
             // The frame is the last one on the stack; growing it past the end of the page would mean moving it.
             // Arguments that need no new slot (replaced ones, skipped declared parameters) are still applied.
             // a generator comes here on every resume, and a hot function on every call: a warning only the first time
-            static bool warnedAboutRoom = false;
+            static thread_local bool warnedAboutRoom = false;
             const bool quiet = (func->common.fn_flags & ZEND_ACC_GENERATOR) || warnedAboutRoom;
             warnedAboutRoom = warnedAboutRoom || !(func->common.fn_flags & ZEND_ACC_GENERATOR);
             ELOG(OTEL_GL(logger_), quiet ? LogLevel::logLevel_debug : LogLevel::logLevel_warning, INSTRUMENTATION, "argsPostProcessing: cannot add {} arguments to the frame (not enough room left in the stack page or the frame cannot grow), ignoring arguments beyond the existing slots", slotsToAdd);
