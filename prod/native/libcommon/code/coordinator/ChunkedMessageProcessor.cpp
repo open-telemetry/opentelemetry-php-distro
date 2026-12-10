@@ -3,6 +3,11 @@
 
 namespace opentelemetry::php::coordinator {
 
+namespace {
+constexpr std::chrono::milliseconds firstChunkSendTimeout{10};
+constexpr std::chrono::milliseconds nextChunkSendTimeout{100};
+} // namespace
+
 bool ChunkedMessageProcessor::sendPayload(const std::string &payload) {
     const msgId_t msgId = ++msgId_;
     std::size_t dataPayloadSize = sizeof(CoordinatorPayload::payload);
@@ -20,7 +25,10 @@ bool ChunkedMessageProcessor::sendPayload(const std::string &payload) {
 
         std::memcpy(chunk.payload.data(), payload.data() + chunk.payloadOffset, chunkSize);
 
-        if (!sharedDataQueue_->enqueueMessage(&chunk, chunkSize + offsetof(CoordinatorPayload, payload))) {
+        // The first chunk waits briefly for a free slot (a request thread must not be delayed much). Once it is stored, the next chunks wait longer, otherwise the
+        // coordinator keeps an incomplete message until it is cleaned up.
+        const auto timeout = chunk.payloadOffset == 0 ? firstChunkSendTimeout : nextChunkSendTimeout;
+        if (!sharedDataQueue_->enqueueMessage(&chunk, chunkSize + offsetof(CoordinatorPayload, payload), timeout)) {
             ELOG_WARNING(logger_, COORDINATOR, "ChunkedMessageProcessor: failed to send chunked message. msgId: {}, offset: {}", msgId, chunk.payloadOffset);
             return false;
         }

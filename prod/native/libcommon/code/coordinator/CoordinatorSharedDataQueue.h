@@ -23,9 +23,11 @@ public:
     CoordinatorSharedDataQueue(std::shared_ptr<LoggerInterface> logger) : logger_(std::move(logger)) {
     }
 
-    bool enqueueMessage(const void *data, size_t size) {
+    // Waits up to `timeout` for a free slot when the queue is full. Returns false if the message was not stored.
+    bool enqueueMessage(const void *data, size_t size, std::chrono::milliseconds timeout = std::chrono::milliseconds(10)) {
         try {
-            if (!queue_->try_send(data, size, 0)) { // the queue is full, the message is not stored
+            // system_clock, same as for timed_receive: Boost.Interprocess timed operations use it
+            if (!queue_->timed_send(data, size, 0, std::chrono::system_clock::now() + timeout)) { // the queue is still full, the message is not stored
                 if (logger_) {
                     ELOG_DEBUG(logger_, COORDINATOR, "CoordinatorProcess: message_queue is full, message dropped");
                 }
