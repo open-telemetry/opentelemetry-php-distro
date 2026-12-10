@@ -159,6 +159,11 @@ function main() {
     local -r unpack_matrix_row_verbose='true'
     unpack_matrix_row "${matrix_row}" "${unpack_matrix_row_verbose}"
 
+    # The matrix row can ask for a thread safe (ZTS) PHP with OTEL_PHP_TESTS_PHP_ZTS=true in its optional tail (see generate_matrix.sh)
+    if [[ ",${matrix_row}," == *",OTEL_PHP_TESTS_PHP_ZTS=true,"* ]] ; then
+        export OTEL_PHP_TESTS_PHP_ZTS=true
+    fi
+
     echo "Environment variables after unpacking the matrix row:"
     env | grep OTEL_PHP_TESTS_ | sort
 

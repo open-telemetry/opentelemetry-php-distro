@@ -1,5 +1,9 @@
 <?php
+
+declare(strict_types=1);
+
 // Runs PHP code in many threads (parallel\Runtime). Every thread goes through GINIT, RINIT, RSHUTDOWN and GSHUTDOWN of the extension.
+
 use parallel\Runtime;
 
 $longLived = (int)(getenv('ZTS_TEST_LONG_LIVED_THREADS') ?: 8);
@@ -27,7 +31,7 @@ for ($round = 0; $round < 10; $round++) {
     }
 }
 foreach ($futures as $future) {
-    $future->value();
+    $future?->value();
 }
 foreach ($runtimes as $runtime) {
     $runtime->close();
@@ -43,7 +47,7 @@ for ($batch = 0; $batch < $shortLivedBatches; $batch++) {
         $futures[$i] = $runtimes[$i]->run($work, [$i]);
     }
     foreach ($futures as $future) {
-        $future->value();
+        $future?->value();
     }
     foreach ($runtimes as $runtime) {
         $runtime->close();
