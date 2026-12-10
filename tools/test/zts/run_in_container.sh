@@ -1,0 +1,52 @@
+#!/bin/sh
+# Runs inside the container started by test_threads.sh. Mounts: /otel (loader and *_zts.so), /code (php code of the distro), /test (this directory).
+set -u
+
+LOG=/tmp/threads.out
+FAILED=0
+
+export OTEL_PHP_BOOTSTRAP_PHP_PART_FILE=/code/bootstrap_php_part.php
+export OTEL_PHP_LOG_LEVEL_STDERR=DEBUG
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8082
+
+mkdir -p /collector && cp /test/collector.php /collector/index.php
+rm -f /tmp/collector.log
+php -S 127.0.0.1:8082 -t /collector /collector/index.php > /tmp/collector.out 2>&1 &
+COLLECTOR_PID=$!
+sleep 1
+
+php -d extension=/otel/opentelemetry_php_distro_loader.so /test/threads.php > "${LOG}" 2>&1
+EXIT_CODE=$?
+sleep 3
+kill "${COLLECTOR_PID}" 2>/dev/null
+
+count() { grep -a -c -E "$1" "${LOG}"; }
+check() { # $1 - description, $2 - condition result (0 = ok)
+    if [ "$2" -eq 0 ]; then echo "PASS: $1"; else echo "FAIL: $1"; FAILED=1; fi
+}
+
+THREAD_STARTUPS=$(count 'threadStartup entered')
+GSHUTDOWNS=$(count 'GSHUTDOWN called')
+GLOBALS_SHUTDOWNS=$(count 'AgentGlobals shutdown')
+COLLECTOR_REQUESTS=$(wc -l < /tmp/collector.log 2>/dev/null || echo 0)
+PROBLEMS=$(count '\[WARNING \]|\[ERROR   \]|\[CRITICAL\]')
+CRASHES=$(count -i 'segmentation|fatal error|assertion|terminate called')
+PIDS_WITH_COORDINATOR_LOGS=$(grep -a '\[COORDINATOR\]' "${LOG}" | sed -E 's/.*\] \[([0-9]+)\/[0-9]+\].*/\1/' | sort -u | wc -l)
+
+echo "threads started: ${THREAD_STARTUPS}, GSHUTDOWN: ${GSHUTDOWNS}, AgentGlobals shutdown: ${GLOBALS_SHUTDOWNS}, collector requests: ${COLLECTOR_REQUESTS}, warnings/errors: ${PROBLEMS}, crash markers: ${CRASHES}, processes logging as coordinator: ${PIDS_WITH_COORDINATOR_LOGS}"
+
+check "script finished with exit code 0 (was ${EXIT_CODE})" "${EXIT_CODE}"
+check "both phases finished" "$([ "$(count '^phase[12] ok')" -eq 2 ]; echo $?)"
+check "more than one thread went through the extension lifecycle" "$([ "${THREAD_STARTUPS}" -gt 1 ]; echo $?)"
+check "every started thread was shut down (GSHUTDOWN == threadStartup)" "$([ "${GSHUTDOWNS}" -eq "${THREAD_STARTUPS}" ]; echo $?)"
+check "every thread released its globals (AgentGlobals shutdown == threadStartup)" "$([ "${GLOBALS_SHUTDOWNS}" -eq "${THREAD_STARTUPS}" ]; echo $?)"
+check "telemetry from every thread reached the collector (requests >= threads)" "$([ "${COLLECTOR_REQUESTS}" -ge "${THREAD_STARTUPS}" ]; echo $?)"
+check "no warnings, errors or critical messages in the distro log" "$([ "${PROBLEMS}" -eq 0 ]; echo $?)"
+check "no crash markers in the output" "$([ "${CRASHES}" -eq 0 ]; echo $?)"
+check "one coordinator process (at most the main and the coordinator process log as coordinator)" "$([ "${PIDS_WITH_COORDINATOR_LOGS}" -le 2 ]; echo $?)"
+
+if [ "${FAILED}" -ne 0 ]; then
+    echo "--- last 40 lines of the output:"
+    tail -n 40 "${LOG}" | cut -c1-240
+fi
+exit "${FAILED}"
