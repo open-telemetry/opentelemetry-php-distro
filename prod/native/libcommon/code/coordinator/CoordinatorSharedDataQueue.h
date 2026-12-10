@@ -25,7 +25,12 @@ public:
 
     bool enqueueMessage(const void *data, size_t size) {
         try {
-            queue_->try_send(data, size, 0);
+            if (!queue_->try_send(data, size, 0)) { // the queue is full, the message is not stored
+                if (logger_) {
+                    ELOG_DEBUG(logger_, COORDINATOR, "CoordinatorProcess: message_queue is full, message dropped");
+                }
+                return false;
+            }
             return true;
         } catch (boost::interprocess::interprocess_exception &ex) {
             if (logger_) {
