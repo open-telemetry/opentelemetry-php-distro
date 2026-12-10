@@ -177,7 +177,13 @@ function main() {
     dockerfile=$(select_Dockerfile_based_on_package_type "${OTEL_PHP_TESTS_PACKAGE_TYPE:?}")
     echo "Selected Dockerfile: ${dockerfile}"
 
-    local docker_image_tag="otel-php-distro-tests-component-${OTEL_PHP_TESTS_PACKAGE_TYPE:?}-${OTEL_PHP_TESTS_PHP_VERSION:?}"
+    # OTEL_PHP_TESTS_PHP_ZTS=true runs the tests with a thread safe (ZTS) PHP, by default PHP is not thread safe (NTS)
+    local php_variant_suffix=""
+    if [ "${OTEL_PHP_TESTS_PHP_ZTS:-false}" == "true" ] ; then
+        php_variant_suffix="-zts"
+    fi
+
+    local docker_image_tag="otel-php-distro-tests-component-${OTEL_PHP_TESTS_PACKAGE_TYPE:?}-${OTEL_PHP_TESTS_PHP_VERSION:?}${php_variant_suffix}"
 
     end_github_workflow_log_group "${current_github_workflow_log_group_name}"
 
@@ -185,10 +191,17 @@ function main() {
     start_github_workflow_log_group "${current_github_workflow_log_group_name}"
 
     local docker_build_extra_args=()
-    case "${OTEL_PHP_TESTS_PACKAGE_TYPE:?}" in
-        deb) docker_build_extra_args+=(--build-arg "PHP_BASE_IMAGE=$(get_nts_php_docker_image "${OTEL_PHP_TESTS_PHP_VERSION:?}" glibc "php:${OTEL_PHP_TESTS_PHP_VERSION:?}-cli")") ;;
-        apk) docker_build_extra_args+=(--build-arg "PHP_BASE_IMAGE=$(get_nts_php_docker_image "${OTEL_PHP_TESTS_PHP_VERSION:?}" musl "php:${OTEL_PHP_TESTS_PHP_VERSION:?}-cli-alpine")") ;;
-    esac
+    if [ "${OTEL_PHP_TESTS_PHP_ZTS:-false}" == "true" ] ; then
+        case "${OTEL_PHP_TESTS_PACKAGE_TYPE:?}" in
+            deb) docker_build_extra_args+=(--build-arg "PHP_BASE_IMAGE=$(get_zts_php_docker_image "${OTEL_PHP_TESTS_PHP_VERSION:?}" glibc)") ;;
+            apk) docker_build_extra_args+=(--build-arg "PHP_BASE_IMAGE=$(get_zts_php_docker_image "${OTEL_PHP_TESTS_PHP_VERSION:?}" musl)") ;;
+        esac
+    else
+        case "${OTEL_PHP_TESTS_PACKAGE_TYPE:?}" in
+            deb) docker_build_extra_args+=(--build-arg "PHP_BASE_IMAGE=$(get_nts_php_docker_image "${OTEL_PHP_TESTS_PHP_VERSION:?}" glibc "php:${OTEL_PHP_TESTS_PHP_VERSION:?}-cli")") ;;
+            apk) docker_build_extra_args+=(--build-arg "PHP_BASE_IMAGE=$(get_nts_php_docker_image "${OTEL_PHP_TESTS_PHP_VERSION:?}" musl "php:${OTEL_PHP_TESTS_PHP_VERSION:?}-cli-alpine")") ;;
+        esac
+    fi
 
     docker build "${docker_build_extra_args[@]}" --file "${this_script_dir}/${dockerfile}" --build-arg "PHP_VERSION=${OTEL_PHP_TESTS_PHP_VERSION:?}" --build-arg "COMPOSER_VERSION=${_PROJECT_PROPERTIES_COMPOSER_VERSION:?}" --tag "${docker_image_tag}" .
 
