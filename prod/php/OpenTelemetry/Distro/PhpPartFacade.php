@@ -92,7 +92,6 @@ final class PhpPartFacade
             AutoloaderForClassesInDirectory::register(dirRootNamespace: __NAMESPACE__, dirFullPath: __DIR__);
 
             InstrumentationBridge::singletonInstance()->bootstrap();
-            self::prepareForOTelSdk();
 
             self::registerAutoloaderForVendorDir();
             ScopedDepsBridge::load(self::$vendorCustomizations);
@@ -207,16 +206,6 @@ final class PhpPartFacade
     }
 
     /**
-     * @param non-empty-string $envVarName
-     */
-    public static function setEnvVar(string $envVarName, string $envVarValue): void
-    {
-        if (!putenv($envVarName . '=' . $envVarValue)) {
-            throw new DistroRuntimeException('putenv returned false', compact('envVarName', 'envVarValue'));
-        }
-    }
-
-    /**
      * Registers vendor-specific customizations. Must be called BEFORE bootstrap().
      */
     public static function setVendorCustomizations(VendorCustomizationsInterface $vendor): void
@@ -243,17 +232,6 @@ final class PhpPartFacade
     public static function getRemoteConfigConsumers(): array
     {
         return self::$remoteConfigConsumers;
-    }
-
-    private static function prepareForOTelSdk(): void
-    {
-        self::setEnvVar('OTEL_PHP_AUTOLOAD_ENABLED', 'true');
-
-        // Unset COMPOSER_DEV_MODE to prevent OTel SDK's ComposerHandler::isRunning() from returning true,
-        // which would skip SdkAutoloader::autoload() and result in no TracerProvider being created.
-        // Currently, this is handled by the test infrastructure (AppCodeHostParams::filterBaseEnvVars),
-        // but if the issue occurs in production deployments, uncomment the line below.
-        // putenv('COMPOSER_DEV_MODE');
     }
 
     private static function registerAutoloaderForVendorDir(): void

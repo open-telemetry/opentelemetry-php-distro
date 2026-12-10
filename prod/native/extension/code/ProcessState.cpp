@@ -119,6 +119,14 @@ std::shared_ptr<ProcessState> ProcessState::ensure() {
     return processState;
 }
 
+void ProcessState::setSdkEnvironment() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        // Unset COMPOSER_DEV_MODE would be needed if OTel SDK's ComposerHandler::isRunning() returned true (it skips SdkAutoloader::autoload()). Currently the test infrastructure handles it.
+        ::setenv("OTEL_PHP_AUTOLOAD_ENABLED", "true", 1);
+    });
+}
+
 void ProcessState::processShutdown() {
     std::lock_guard<std::mutex> lock(processStateMutex);
     processState.reset();
