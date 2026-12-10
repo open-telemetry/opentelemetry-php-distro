@@ -30,7 +30,7 @@ GSHUTDOWNS=$(count 'GSHUTDOWN called')
 GLOBALS_SHUTDOWNS=$(count 'AgentGlobals shutdown')
 COLLECTOR_REQUESTS=$(wc -l < /tmp/collector.log 2>/dev/null || echo 0)
 PROBLEMS=$(count '\[WARNING \]|\[ERROR   \]|\[CRITICAL\]')
-CRASHES=$(count -i 'segmentation|fatal error|assertion|terminate called')
+CRASHES=$(grep -a -c -i -E 'segmentation|fatal error|assertion|terminate called' "${LOG}")
 PIDS_WITH_COORDINATOR_LOGS=$(grep -a '\[COORDINATOR\]' "${LOG}" | sed -E 's/.*\] \[([0-9]+)\/[0-9]+\].*/\1/' | sort -u | wc -l)
 
 echo "threads started: ${THREAD_STARTUPS}, GSHUTDOWN: ${GSHUTDOWNS}, AgentGlobals shutdown: ${GLOBALS_SHUTDOWNS}, collector requests: ${COLLECTOR_REQUESTS}, warnings/errors: ${PROBLEMS}, crash markers: ${CRASHES}, processes logging as coordinator: ${PIDS_WITH_COORDINATOR_LOGS}"
