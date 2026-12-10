@@ -24,7 +24,7 @@ private:
     std::atomic<LogLevel> level_ = LogLevel::logLevel_off;
     int fd_ = -1;
     std::string openedFilePath_;
-    SpinLock spinLock_;
+    mutable SpinLock spinLock_; // protects fd_ and openedFilePath_: reopen() can run on a thread other than the one writing (ZTS)
 };
 
 class LoggerSinkStdErr : public LoggerSinkInterface {
@@ -66,7 +66,8 @@ private:
     std::string getFormattedTime() const;
     std::string getFormattedProcessData() const;
     std::vector<std::shared_ptr<LoggerSinkInterface>> sinks_;
-    std::unordered_map<opentelemetry::php::LogFeature, LogLevel> features_;
+    // replaced as a whole (copy on write): config updates can come from any thread while other threads are logging (ZTS)
+    std::atomic<std::shared_ptr<const std::unordered_map<opentelemetry::php::LogFeature, LogLevel>>> features_;
     mutable SpinLock spinLock_;
 };
 }

@@ -56,7 +56,7 @@ AgentGlobals::AgentGlobals(std::shared_ptr<LoggerInterface> logger,
     logger_(std::move(logger)),
     bridge_(std::move(bridge)),
     sharedMemory_(std::move(sharedMemory)),
-    coordinatorConfigProvider_(std::move(sharedCoordinatorConfigProvider)),
+    coordinatorConfigReader_(std::make_shared<coordinator::CoordinatorConfigurationReader>(logger_, std::move(sharedCoordinatorConfigProvider))),
     processor_(std::move(processor)),
     httpTransportAsync_(std::move(httpTransportAsync)),
     dependencyAutoLoaderGuard_(std::make_shared<DependencyAutoLoaderGuard>(bridge_, logger_)),
@@ -64,7 +64,7 @@ AgentGlobals::AgentGlobals(std::shared_ptr<LoggerInterface> logger,
     sapi_(std::make_shared<opentelemetry::php::PhpSapi>(bridge_->getPhpSapiName())),
     inferredSpans_(std::move(inferredSpans)),
     periodicTaskExecutor_(),
-    requestScope_(std::make_shared<opentelemetry::php::RequestScope>(logger_, bridge_, sapi_, sharedMemory_, dependencyAutoLoaderGuard_, inferredSpans_, config_, [hs = hooksStorage_]() { hs->clear(); }, [this]() { return getPeriodicTaskExecutor();}, [this]() { return coordinatorConfigProvider_->triggerUpdateIfChanged(); })),
+    requestScope_(std::make_shared<opentelemetry::php::RequestScope>(logger_, bridge_, sapi_, sharedMemory_, dependencyAutoLoaderGuard_, inferredSpans_, config_, [hs = hooksStorage_]() { hs->clear(); }, [this]() { return getPeriodicTaskExecutor();}, [this]() { return coordinatorConfigReader_->triggerUpdateIfChanged(); })),
     workerRegistrar_(std::move(workerRegistrar))
     {
         if (vendorCustomizations_) {
@@ -78,6 +78,7 @@ AgentGlobals::AgentGlobals(std::shared_ptr<LoggerInterface> logger,
 AgentGlobals::~AgentGlobals() {
     ELOG_DEBUG(logger_, MODULE, "AgentGlobals shutdown");
     config_->removeAllConfigUpdateWatchers();
+    coordinatorConfigReader_->removeAllConfigUpdateWatchers();
     forkableRegistry_->clear();
 }
 
