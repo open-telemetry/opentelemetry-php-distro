@@ -92,11 +92,22 @@ test_package() {
     local -r _DOCKER_PLATFORM="$3"
     local -r _SCOPE_NAME="$4"
     local -r _PHP_VERSION_NO_DOT="$5"
+    local -r _THREAD_SAFETY="${6:-nts}" # nts or zts
     local -r _PHP_VERSION=$(convert_no_dot_to_dot_separated_version "${_PHP_VERSION_NO_DOT}")
+
+    get_php_docker_image() {
+        local -r _libc="$1"
+        local -r _official_nts_image="$2"
+        if [ "${_THREAD_SAFETY}" == "zts" ]; then
+            get_zts_php_docker_image "${_PHP_VERSION}" "${_libc}"
+        else
+            get_nts_php_docker_image "${_PHP_VERSION}" "${_libc}" "${_official_nts_image}"
+        fi
+    }
 
     echo "${_PKG_FILENAME}"
 
-    echo "Starting ${_PKG_FILENAME} smoke test on PHP ${_PHP_VERSION}"
+    echo "Starting ${_PKG_FILENAME} smoke test on PHP ${_PHP_VERSION} (${_THREAD_SAFETY})"
     echo "Running on platform ${_DOCKER_PLATFORM}";
 
     local TEST_LICENSE_FILES="sh /source/packaging/test/checkLicenseFiles.sh"
@@ -109,7 +120,7 @@ test_package() {
                 --platform "${_DOCKER_PLATFORM}" \
                 -v "${PWD}:/source" \
                 -e OTEL_PHP_LOG_LEVEL_STDERR=error \
-                "$(get_nts_php_docker_image "${_PHP_VERSION}" musl "php:${_PHP_VERSION}-alpine")" sh -c "ls /source/_BUILT/packages && ${INSTALL_SMOKE} && ${TEST_LICENSE_FILES} && ${UNINSTALL_SMOKE} && ls -alR /opt/opentelemetry/php/distro"
+                "$(get_php_docker_image musl "php:${_PHP_VERSION}-alpine")" sh -c "ls /source/_BUILT/packages && ${INSTALL_SMOKE} && ${TEST_LICENSE_FILES} && ${UNINSTALL_SMOKE} && ls -alR /opt/opentelemetry/php/distro"
         ;;
         "deb")
             local INSTALL_SMOKE="dpkg -i  /source/_BUILT/packages/${_PKG_FILENAME} && php /source/packaging/test/smokeTest.php ${_SCOPE_NAME}"
@@ -118,9 +129,13 @@ test_package() {
                 --platform "${_DOCKER_PLATFORM}" \
                 -v "${PWD}:/source" \
                 -e OTEL_PHP_LOG_LEVEL_STDERR=error \
-                "$(get_nts_php_docker_image "${_PHP_VERSION}" glibc "php:${_PHP_VERSION}")" sh -c "ls /source/_BUILT/packages && ${INSTALL_SMOKE} && ${TEST_LICENSE_FILES} && ${UNINSTALL_SMOKE} && ls -alR /opt/opentelemetry/php/distro"
+                "$(get_php_docker_image glibc "php:${_PHP_VERSION}")" sh -c "ls /source/_BUILT/packages && ${INSTALL_SMOKE} && ${TEST_LICENSE_FILES} && ${UNINSTALL_SMOKE} && ls -alR /opt/opentelemetry/php/distro"
         ;;
         "rpm")
+            if [ "${_THREAD_SAFETY}" == "zts" ]; then
+                echo -e "\033[0;33mrpm smoke test on ZTS PHP is not implemented\033[0;39m"
+                return 0
+            fi
             local INSTALL_PHP="cat /etc/redhat-release \
             && dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm \
             && dnf install -y https://rpms.remirepo.net/enterprise/remi-release-9.rpm \
@@ -149,7 +164,7 @@ test_package() {
     # SC2181: Check exit code directly with e.g. 'if ! mycmd;', not indirectly with $?.
     # shellcheck disable=SC2181
     if [ $? -ne 0 ]; then
-        echo -e "\033[0;31mPackage ${_PKG_FILENAME} smoke test on PHP ${_PHP_VERSION} FAILED\033[0;39m"
+        echo -e "\033[0;31mPackage ${_PKG_FILENAME} smoke test on PHP ${_PHP_VERSION} (${_THREAD_SAFETY}) FAILED\033[0;39m"
         exit 1
     fi
 
@@ -226,6 +241,7 @@ do
     for php_version_no_dot in "${SMOKE_TEST_PHP_VERSIONS_NO_DOT[@]}"
     do
         test_package "${pkg_type}" "${PKG_FILENAME}" "${DOCKER_PLATFORM}" "${SCOPE_NAME}" "${php_version_no_dot}"
+    test_package "${pkg_type}" "${PKG_FILENAME}" "${DOCKER_PLATFORM}" "${SCOPE_NAME}" "${php_version_no_dot}" zts
     done
 
 done
