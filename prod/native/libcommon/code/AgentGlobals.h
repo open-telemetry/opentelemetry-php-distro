@@ -39,6 +39,7 @@ class OptionValueProviderInterface;
 }
 namespace coordinator {
 class CoordinatorConfigurationProvider;
+class CoordinatorConfigurationReader;
 class CoordinatorSharedDataQueue;
 class ChunkedMessageProcessor;
 class WorkerRegistrar;
@@ -81,7 +82,7 @@ public:
     std::shared_ptr<LoggerSinkFile> logSinkFile_;
     std::shared_ptr<PhpBridgeInterface> bridge_;
     std::shared_ptr<SharedMemoryState> sharedMemory_;
-    std::shared_ptr<coordinator::CoordinatorConfigurationProvider> coordinatorConfigProvider_;
+    std::shared_ptr<coordinator::CoordinatorConfigurationReader> coordinatorConfigReader_; // per thread view of the process-wide config provider
     std::shared_ptr<coordinator::ChunkedMessageProcessor> processor_;
     std::shared_ptr<transport::HttpTransportAsyncInterface> httpTransportAsync_;
     std::shared_ptr<DependencyAutoLoaderGuard> dependencyAutoLoaderGuard_;

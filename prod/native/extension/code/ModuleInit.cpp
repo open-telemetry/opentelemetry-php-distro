@@ -77,12 +77,12 @@ void threadStartup() {
     }
 
     // add config update watcher in worker process
-    globals->coordinatorConfigProvider_->addConfigUpdateWatcher([globals](opentelemetry::php::coordinator::CoordinatorConfigurationProvider::configFiles_t const &cfgFiles) {
+    globals->coordinatorConfigReader_->addConfigUpdateWatcher([globals](opentelemetry::php::coordinator::CoordinatorConfigurationReader::configFiles_t const &cfgFiles) {
         ELOG_DEBUG(globals->logger_, COORDINATOR, "Received config update with {} files. Updating dynamic config and global config storage", cfgFiles.size());
         globals->configManager_->update(cfgFiles);
     });
 
-    globals->coordinatorConfigProvider_->triggerUpdateIfChanged();
+    globals->coordinatorConfigReader_->triggerUpdateIfChanged();
 
     globals->bridge_->enableScopedNamespaces(globals->config_->get().scoped_deps_enabled);
 
