@@ -6,6 +6,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <atomic>
 #include <mutex>
 #include <unordered_map>
 #include <stdexcept>
@@ -83,7 +84,7 @@ protected:
     std::shared_ptr<CoordinatorSharedDataQueue> sharedDataQueue_;
     processMessage_t processMessage_;
     std::unordered_map<pid_t, std::unordered_map<msgId_t, ChunkedMessage>> recievedMessages_;
-    msgId_t msgId_ = 0; // it is not protected by mutex, because it is only used for sending messages and sending is single-threaded in current implementation
+    std::atomic<msgId_t> msgId_{0}; // used only for sending; atomic, because in ZTS all threads of a process send through one processor and (sender pid, msgId) must be unique
 };
 
 } // namespace opentelemetry::php::coordinator

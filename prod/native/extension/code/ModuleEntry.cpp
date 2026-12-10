@@ -85,7 +85,7 @@ static AgentGlobals *createThreadGlobals(std::shared_ptr<ProcessState> const &pr
     });
 
     try {
-        return new AgentGlobals(logger, processState->loggerConfigUpdateFunc_, std::move(phpBridge), std::move(hooksStorage), std::move(inferredSpans), processState->sharedDataQueue_, processState->coordinatorConfigProvider_, processState->optionValueProvider_);
+        return new AgentGlobals(logger, processState->loggerConfigUpdateFunc_, std::move(phpBridge), std::move(hooksStorage), std::move(inferredSpans), processState->coordinatorConfigProvider_, processState->optionValueProvider_, processState->forkableRegistry_, processState->sharedMemory_, processState->processor_, processState->httpTransportAsync_, processState->workerRegistrar_);
     } catch (std::exception const &e) {
         ELOGF_CRITICAL(logger, MODULE, "Unable to allocate AgentGlobals. '%s'", e.what());
     }

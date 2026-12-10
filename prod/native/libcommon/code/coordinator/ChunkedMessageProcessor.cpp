@@ -4,24 +4,24 @@
 namespace opentelemetry::php::coordinator {
 
 bool ChunkedMessageProcessor::sendPayload(const std::string &payload) {
-    msgId_++;
+    const msgId_t msgId = ++msgId_;
     std::size_t dataPayloadSize = sizeof(CoordinatorPayload::payload);
 
     CoordinatorPayload chunk;
     chunk.senderProcessId = opentelemetry::osutils::getCurrentProcessId();
-    chunk.msgId = msgId_;
+    chunk.msgId = msgId;
     chunk.payloadTotalSize = payload.size();
     chunk.payloadOffset = 0;
 
     while (chunk.payloadOffset < payload.size()) {
         size_t chunkSize = std::min(dataPayloadSize, payload.size() - chunk.payloadOffset);
 
-        ELOG_TRACE(logger_, COORDINATOR, "ChunkedMessageProcessor: sending chunked message. msgId: {}, offset: {}, size: {}, totalSize: {}, data size in chunk: {}", msgId_, chunk.payloadOffset, chunkSize, payload.size(), chunkSize + offsetof(CoordinatorPayload, payload));
+        ELOG_TRACE(logger_, COORDINATOR, "ChunkedMessageProcessor: sending chunked message. msgId: {}, offset: {}, size: {}, totalSize: {}, data size in chunk: {}", msgId, chunk.payloadOffset, chunkSize, payload.size(), chunkSize + offsetof(CoordinatorPayload, payload));
 
         std::memcpy(chunk.payload.data(), payload.data() + chunk.payloadOffset, chunkSize);
 
         if (!sharedDataQueue_->enqueueMessage(&chunk, chunkSize + offsetof(CoordinatorPayload, payload))) {
-            ELOG_WARNING(logger_, COORDINATOR, "ChunkedMessageProcessor: failed to send chunked message. msgId: {}, offset: {}", msgId_, chunk.payloadOffset);
+            ELOG_WARNING(logger_, COORDINATOR, "ChunkedMessageProcessor: failed to send chunked message. msgId: {}, offset: {}", msgId, chunk.payloadOffset);
             return false;
         }
 

@@ -6,13 +6,17 @@
 #include "Logger.h"
 #include "PhpBridge.h"
 #include "PhpBridgeInterface.h"
+#include "ForkableRegistry.h"
 #include "ResourceDetector.h"
+#include "SharedMemoryState.h"
 #include "SigSegvHandler.h"
 #include "VendorCustomizationsInterface.h"
 #include "config/OptionValueProvider.h"
 #include "coordinator/CoordinatorConfigurationProvider.h"
 #include "coordinator/CoordinatorProcess.h"
 #include "coordinator/CoordinatorSharedDataQueue.h"
+#include "coordinator/CoordinatorTelemetrySignalsSender.h"
+#include "coordinator/WorkerRegistrar.h"
 #include "os/OsUtils.h"
 
 #include <main/php.h>
@@ -102,6 +106,14 @@ std::shared_ptr<ProcessState> ProcessState::ensure() {
 
     // The coordinator process gets its own bridge instance; the one used by thread globals is created per thread.
     forkCoordinatorProcess(state->logger_, state->loggerConfigUpdateFunc_, state->sharedDataQueue_, state->optionValueProvider_, state->coordinatorConfigProvider_, std::make_shared<PhpBridge>(state->logger_));
+
+    state->processor_ = std::make_shared<coordinator::ChunkedMessageProcessor>(state->logger_, state->sharedDataQueue_, [](const std::span<const std::byte>) {});
+    auto sendPayload = [processor = state->processor_](std::string const &payload) { return processor->sendPayload(payload); };
+    state->sharedMemory_ = std::make_shared<SharedMemoryState>();
+    state->httpTransportAsync_ = std::make_shared<coordinator::CoordinatorTelemetrySignalsSender>(state->logger_, sendPayload);
+    state->workerRegistrar_ = std::make_shared<coordinator::WorkerRegistrar>(state->logger_, sendPayload);
+    state->forkableRegistry_ = std::make_shared<ForkableRegistry>();
+    state->forkableRegistry_->registerForkable(state->workerRegistrar_);
 
     processState = std::move(state);
     return processState;
