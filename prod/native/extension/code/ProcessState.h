@@ -6,13 +6,20 @@
 namespace opentelemetry::php {
 
 class LoggerInterface;
+class ForkableRegistry;
+class SharedMemoryState;
 struct ConfigurationSnapshot;
+namespace transport {
+class HttpTransportAsyncInterface;
+}
 namespace config {
 class OptionValueProvider;
 }
 namespace coordinator {
 class CoordinatorConfigurationProvider;
 class CoordinatorSharedDataQueue;
+class ChunkedMessageProcessor;
+class WorkerRegistrar;
 } // namespace coordinator
 
 // State shared by all threads of the process (in NTS there is only one thread). Created once per process by ensure(), read-only after that.
@@ -30,6 +37,14 @@ public:
     std::shared_ptr<coordinator::CoordinatorSharedDataQueue> sharedDataQueue_;
     std::shared_ptr<coordinator::CoordinatorConfigurationProvider> coordinatorConfigProvider_;
     std::shared_ptr<config::OptionValueProvider> optionValueProvider_;
+
+    // Created after the coordinator process is forked, so only the worker side has them. All threads send to the coordinator through one processor
+    // (message ids must be unique per sender process).
+    std::shared_ptr<SharedMemoryState> sharedMemory_;
+    std::shared_ptr<coordinator::ChunkedMessageProcessor> processor_;
+    std::shared_ptr<transport::HttpTransportAsyncInterface> httpTransportAsync_;
+    std::shared_ptr<coordinator::WorkerRegistrar> workerRegistrar_;
+    std::shared_ptr<ForkableRegistry> forkableRegistry_; // forkables that exist once per process; per-thread ones live in AgentGlobals
 
 private:
     ProcessState() = default;

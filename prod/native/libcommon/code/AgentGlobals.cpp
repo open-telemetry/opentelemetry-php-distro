@@ -37,10 +37,15 @@ AgentGlobals::AgentGlobals(std::shared_ptr<LoggerInterface> logger,
         std::shared_ptr<PhpBridgeInterface> bridge,
         std::shared_ptr<InstrumentedFunctionHooksStorageInterface> hooksStorage,
         std::shared_ptr<InferredSpans> inferredSpans,
-        std::shared_ptr<coordinator::CoordinatorSharedDataQueue> sharedDataQueue,
         std::shared_ptr<coordinator::CoordinatorConfigurationProvider> sharedCoordinatorConfigProvider,
-        std::shared_ptr<config::OptionValueProviderInterface> defaultOptionValueProvider) :
+        std::shared_ptr<config::OptionValueProviderInterface> defaultOptionValueProvider,
+        std::shared_ptr<ForkableRegistry> processForkableRegistry,
+        std::shared_ptr<SharedMemoryState> sharedMemory,
+        std::shared_ptr<coordinator::ChunkedMessageProcessor> processor,
+        std::shared_ptr<transport::HttpTransportAsyncInterface> httpTransportAsync,
+        std::shared_ptr<coordinator::WorkerRegistrar> workerRegistrar) :
     vendorCustomizations_(::getVendorCustomizations ? ::getVendorCustomizations() : nullptr),
+    processForkableRegistry_(std::move(processForkableRegistry)),
     forkableRegistry_(std::make_shared<ForkableRegistry>()),
     configManager_(std::make_shared<ConfigurationManager>(logger,
         std::make_shared<config::PrioritizedOptionValueProviderChain>(std::initializer_list<std::pair<int, std::shared_ptr<config::OptionValueProviderInterface>>>{
@@ -50,20 +55,18 @@ AgentGlobals::AgentGlobals(std::shared_ptr<LoggerInterface> logger,
     config_(std::make_shared<opentelemetry::php::ConfigurationStorage>([this](ConfigurationSnapshot &cfg) { return configManager_->updateIfChanged(cfg); })),
     logger_(std::move(logger)),
     bridge_(std::move(bridge)),
-    sharedMemory_(std::make_shared<opentelemetry::php::SharedMemoryState>()),
+    sharedMemory_(std::move(sharedMemory)),
     coordinatorConfigProvider_(std::move(sharedCoordinatorConfigProvider)),
-    processor_(std::make_shared<opentelemetry::php::coordinator::ChunkedMessageProcessor>(logger_, sharedDataQueue, [](const std::span<const std::byte> data) { })),
-    httpTransportAsync_(std::make_shared<opentelemetry::php::coordinator::CoordinatorTelemetrySignalsSender>(logger_, [this](std::string const &payload) { return processor_->sendPayload(payload); })),
+    processor_(std::move(processor)),
+    httpTransportAsync_(std::move(httpTransportAsync)),
     dependencyAutoLoaderGuard_(std::make_shared<DependencyAutoLoaderGuard>(bridge_, logger_)),
     hooksStorage_(std::move(hooksStorage)),
     sapi_(std::make_shared<opentelemetry::php::PhpSapi>(bridge_->getPhpSapiName())),
     inferredSpans_(std::move(inferredSpans)),
     periodicTaskExecutor_(),
     requestScope_(std::make_shared<opentelemetry::php::RequestScope>(logger_, bridge_, sapi_, sharedMemory_, dependencyAutoLoaderGuard_, inferredSpans_, config_, [hs = hooksStorage_]() { hs->clear(); }, [this]() { return getPeriodicTaskExecutor();}, [this]() { return coordinatorConfigProvider_->triggerUpdateIfChanged(); })),
-    workerRegistrar_(std::make_shared<opentelemetry::php::coordinator::WorkerRegistrar>(logger_, [this](const std::string &payload) { return processor_->sendPayload(payload); }))
+    workerRegistrar_(std::move(workerRegistrar))
     {
-        forkableRegistry_->registerForkable(workerRegistrar_);
-
         if (vendorCustomizations_) {
             vendorCustomizations_->setLogger(logger_);
         }
