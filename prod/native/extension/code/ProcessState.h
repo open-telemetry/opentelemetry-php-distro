@@ -32,6 +32,10 @@ public:
     // Releases the process-wide reference. Objects stay alive as long as thread globals hold them.
     static void processShutdown();
 
+    // Sets process environment variables the OTel SDK reads (once per process). Must not be done from PHP putenv(): the environment is shared by all threads
+    // and PHP's putenv() is undone at the end of each request, which races with SDK reads in other threads. Call only when the extension is active.
+    static void setSdkEnvironment();
+
     std::shared_ptr<LoggerInterface> logger_;
     std::function<void(ConfigurationSnapshot const &)> loggerConfigUpdateFunc_;
     std::shared_ptr<coordinator::CoordinatorSharedDataQueue> sharedDataQueue_;

@@ -4,6 +4,7 @@
 
 #include "otel_distro_version.h"
 #include "CommonUtils.h"
+#include "ProcessState.h"
 #include "ConfigurationManager.h"
 #include "ConfigurationStorage.h"
 #include "ConfigurationSnapshot.h"
@@ -75,6 +76,8 @@ void threadStartup() {
         ELOGF_WARNING(globals->logger_, MODULE, "bootstrap_php_part_file configuration option is not set - extension will be disabled");
         return;
     }
+
+    ProcessState::setSdkEnvironment();
 
     // add config update watcher in worker process
     globals->coordinatorConfigReader_->addConfigUpdateWatcher([globals](opentelemetry::php::coordinator::CoordinatorConfigurationReader::configFiles_t const &cfgFiles) {
