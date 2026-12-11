@@ -72,6 +72,11 @@ AgentGlobals::AgentGlobals(std::shared_ptr<LoggerInterface> logger,
         }
 
         config_->addConfigUpdateWatcher(loggerConfigUpdateFunc);
+        config_->addConfigUpdateWatcher([processor = processor_](ConfigurationSnapshot const &cfg) {
+            if (processor) {
+                processor->setSendTimeout(cfg.coordinator_queue_send_timeout);
+            }
+        });
 }
 
 

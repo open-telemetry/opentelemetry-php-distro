@@ -18,6 +18,7 @@
 #define OTEL_PHP_MAX_SEND_QUEUE_SIZE max_send_queue_size
 #define OTEL_PHP_ASYNC_TRANSPORT async_transport
 #define OTEL_PHP_ASYNC_TRANSPORT_SHUTDOWN_TIMEOUT async_transport_shutdown_timeout
+#define OTEL_PHP_COORDINATOR_QUEUE_SEND_TIMEOUT coordinator_queue_send_timeout
 
 #define OTEL_PHP_DEBUG_INSTRUMENT_ALL debug_instrument_all
 #define OTEL_PHP_DEBUG_PHP_HOOKS_ENABLED debug_php_hooks_enabled
@@ -103,6 +104,7 @@ struct ConfigurationSnapshot {
     std::size_t OTEL_PHP_MAX_SEND_QUEUE_SIZE = 2 * 1024 * 1204;
     bool OTEL_PHP_ASYNC_TRANSPORT = true;
     std::chrono::milliseconds OTEL_PHP_ASYNC_TRANSPORT_SHUTDOWN_TIMEOUT = std::chrono::seconds(30);
+    std::chrono::milliseconds OTEL_PHP_COORDINATOR_QUEUE_SEND_TIMEOUT = std::chrono::milliseconds(0);
     bool OTEL_PHP_DEBUG_INSTRUMENT_ALL = false;
     bool OTEL_PHP_DEBUG_PHP_HOOKS_ENABLED = false;
     bool OTEL_PHP_ATTR_HOOKS_ENABLED = false;

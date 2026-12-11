@@ -9,7 +9,7 @@ BUILD_ARCHITECTURE="linux-x86-64"
 PHP_VERSION="8.5"
 
 show_help() {
-    echo "Usage: $0 [--php_version <version>] [--build_architecture <arch>] [--requests <n>] [--concurrency <n>] [--log_features <FEATURE=LEVEL,...>] [--inferred_spans]"
+    echo "Usage: $0 [--php_version <version>] [--build_architecture <arch>] [--requests <n>] [--concurrency <n>] [--log_features <FEATURE=LEVEL,...>] [--inferred_spans] [--queue_send_timeout <duration, e.g. 10ms>]"
     echo
     echo "Loads the ZTS build of the extension into Apache with mpm_event (mod_php built from a ZTS PHP), sends concurrent requests with a graceful restart"
     echo "in the middle, and checks that worker threads go through the extension lifecycle, forked children register at the coordinator, and nothing crashes."
@@ -27,6 +27,7 @@ parse_args() {
             --concurrency) export ZTS_TEST_APACHE_CONCURRENCY="$2"; shift ;;
             --log_features) export ZTS_TEST_LOG_FEATURES="$2"; shift ;;
             --inferred_spans) export ZTS_TEST_INFERRED_SPANS=true ;;
+            --queue_send_timeout) export ZTS_TEST_QUEUE_SEND_TIMEOUT="$2"; shift ;;
             --help) show_help; exit 0 ;;
             *) echo "Unknown parameter passed: $1"; show_help; exit 1 ;;
         esac
@@ -58,7 +59,7 @@ TEST_IMAGE="otel-php-distro-zts-apache-test:${PHP_VERSION}"
 docker build --build-arg "PHP_IMAGE=${PHP_IMAGE}" -f "${TEST_DIR}/Dockerfile.apache" -t "${TEST_IMAGE}" "${TEST_DIR}"
 
 docker_env_args=()
-for _name in ZTS_TEST_APACHE_REQUESTS ZTS_TEST_APACHE_CONCURRENCY ZTS_TEST_LOG_FEATURES ZTS_TEST_INFERRED_SPANS; do
+for _name in ZTS_TEST_APACHE_REQUESTS ZTS_TEST_APACHE_CONCURRENCY ZTS_TEST_LOG_FEATURES ZTS_TEST_INFERRED_SPANS ZTS_TEST_QUEUE_SEND_TIMEOUT; do
     if [[ -n "${!_name:-}" ]]; then docker_env_args+=(-e "${_name}=${!_name}"); fi
 done
 

@@ -12,6 +12,9 @@ export OTEL_PHP_BOOTSTRAP_PHP_PART_FILE=/code/bootstrap_php_part.php
 # coordinator. Override with ZTS_TEST_LOG_FEATURES (OTEL_PHP_LOG_FEATURES format).
 export OTEL_PHP_LOG_LEVEL_STDERR=DEBUG
 export OTEL_PHP_LOG_FEATURES="${ZTS_TEST_LOG_FEATURES:-ALL=INFO,MODULE=DEBUG,COORDINATOR=DEBUG,TRANSPORT=WARNING}"
+if [ -n "${ZTS_TEST_QUEUE_SEND_TIMEOUT:-}" ]; then
+    export OTEL_PHP_COORDINATOR_QUEUE_SEND_TIMEOUT="${ZTS_TEST_QUEUE_SEND_TIMEOUT}"
+fi
 if [ "${ZTS_TEST_INFERRED_SPANS:-}" = "true" ]; then
     # every worker thread that runs a request with inferred spans enabled gets its own sampling thread
     export OTEL_PHP_INFERRED_SPANS_ENABLED=true
