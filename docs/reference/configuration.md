@@ -141,6 +141,7 @@ These options are read by the root span (transaction span). They are standard Op
 | Option                         | Default | Accepted values  | Description                                                                                                                                    |
 |--------------------------------|---------|------------------|------------------------------------------------------------------------------------------------------------------------------------------------|
 | `OTEL_PHP_SCOPED_DEPS_ENABLED` | `true` | `true` or `false` | Control whether the scoped or not scoped (i.e., the original) dependencies should be used by the distro. For more details see the notes below. |
+| `OTEL_PHP_EARLY_RINIT_MODULES` | (empty) | Comma-separated list of PHP module names, e.g. `ionCube Loader`. Use the names listed under `[PHP Modules]` in `php -m` (case-insensitive) | **Experimental, may change or be removed in a future release.** PHP modules whose request startup (RINIT) must run before the distro's. Needed for modules registered after the distro (such as the ionCube Loader; set the option to `ionCube Loader` to work around the crash), whose compile hooks otherwise crash PHP when the distro compiles its bootstrap file. Names not found, or registered before the distro, are ignored. INI: `opentelemetry_distro.early_rinit_modules` |
 
 ## Notes
 

@@ -7,6 +7,7 @@
 
 #define OTEL_PHP_BOOTSTRAP_PHP_PART_FILE bootstrap_php_part_file
 #define OTEL_PHP_ENABLED enabled
+#define OTEL_PHP_EARLY_RINIT_MODULES early_rinit_modules
 
 #define OTEL_PHP_LOG_FILE log_file
 #define OTEL_PHP_LOG_LEVEL log_level
@@ -93,6 +94,7 @@ struct ConfigurationSnapshot {
 
     std::string OTEL_PHP_BOOTSTRAP_PHP_PART_FILE;
     bool OTEL_PHP_ENABLED = true;
+    std::string OTEL_PHP_EARLY_RINIT_MODULES;
     std::string OTEL_PHP_LOG_FILE;
     LogLevel OTEL_PHP_LOG_LEVEL = LogLevel::logLevel_off;
     LogLevel OTEL_PHP_LOG_LEVEL_FILE = LogLevel::logLevel_off;
