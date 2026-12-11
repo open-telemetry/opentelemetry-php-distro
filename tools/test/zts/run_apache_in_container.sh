@@ -93,6 +93,11 @@ if [ "${PROBLEMS}" -gt 0 ]; then
     grep -a -E '\[WARNING \]|\[ERROR   \]|\[CRITICAL\]' "${APACHE_LOG}" | grep -a -v -E 'failed to send chunked message|Dropping payload|failed to send EstablishConnectionCommand|Native part and PHP part versions do NOT match' | cut -c1-4000 | head -n 5
 fi
 
+if [ "${CRASHES}" -gt 0 ]; then
+    echo "--- crash lines of the Apache error log (with the 3 lines before):"
+    grep -a -n -i -B3 -E 'segmentation|exit signal|terminate called|assertion' "${APACHE_LOG}" | cut -c1-240 | head -n 40
+fi
+
 if [ "${FAILED}" -ne 0 ]; then
     echo "--- last 40 lines of the Apache error log:"
     tail -n 40 "${APACHE_LOG}" | cut -c1-240
