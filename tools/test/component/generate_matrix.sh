@@ -92,7 +92,8 @@ function generate_rows_to_test_sepcial_cases () {
     echo "${php_version_dot_separated},${package_type},${test_app_code_host_kind},${test_group},OTEL_PHP_SCOPED_DEPS_ENABLED=false"
 }
 
-# Rows that run the tests with a thread safe (ZTS) PHP. OTEL_PHP_TESTS_PHP_ZTS=true in the optional tail is not a prod option, it is read by
+# Rows that run the tests with a thread safe (ZTS) PHP. The apk row uses the highest PHP version: the official ZTS alpine images
+# cannot build the opcache extension (needed by the tests) for PHP < 8.5, it is built into PHP core since 8.5. OTEL_PHP_TESTS_PHP_ZTS=true in the optional tail is not a prod option, it is read by
 # test_packages_one_matrix_row_in_docker.sh (to select the ZTS PHP image) and ignored by the tests' PHP code.
 function generate_rows_to_test_zts () {
     local -a test_app_code_host_kinds
@@ -111,13 +112,13 @@ function generate_rows_to_test_zts () {
     # shellcheck disable=SC2086
     php_version_no_dot=$(get_array_max_value ${_PROJECT_PROPERTIES_SUPPORTED_PHP_VERSIONS})
     php_version_dot_separated=$(convert_no_dot_to_dot_separated_version "${php_version_no_dot}")
-    echo "${php_version_dot_separated},deb,${test_app_code_host_kinds[1]},${test_groups[0]},OTEL_PHP_TESTS_PHP_ZTS=true"
+    echo "${php_version_dot_separated},apk,${test_app_code_host_kinds[0]},${test_groups[0]},OTEL_PHP_TESTS_PHP_ZTS=true"
 
     # SC2086: Double quote to prevent globbing and word splitting.
     # shellcheck disable=SC2086
     php_version_no_dot=$(get_array_min_value ${_PROJECT_PROPERTIES_SUPPORTED_PHP_VERSIONS})
     php_version_dot_separated=$(convert_no_dot_to_dot_separated_version "${php_version_no_dot}")
-    echo "${php_version_dot_separated},apk,${test_app_code_host_kinds[0]},${test_groups[0]},OTEL_PHP_TESTS_PHP_ZTS=true"
+    echo "${php_version_dot_separated},deb,${test_app_code_host_kinds[1]},${test_groups[0]},OTEL_PHP_TESTS_PHP_ZTS=true"
 }
 
 function main () {
