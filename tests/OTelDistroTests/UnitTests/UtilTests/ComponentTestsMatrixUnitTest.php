@@ -119,10 +119,10 @@ final class ComponentTestsMatrixUnitTest extends TestCaseBase
         $groups = OTelDistroProjectProperties::singletonInstance()->testGroupsShortNames;
 
         $phpVersion = OTelDistroProjectProperties::singletonInstance()->getHighestSupportedPhpVersion();
-        yield "{$phpVersion->asDotSeparated()},deb,$kinds[1],$groups[0],OTEL_PHP_TESTS_PHP_ZTS=true";
+        yield "{$phpVersion->asDotSeparated()},apk,$kinds[0],$groups[0],OTEL_PHP_TESTS_PHP_ZTS=true";
 
         $phpVersion = OTelDistroProjectProperties::singletonInstance()->getLowestSupportedPhpVersion();
-        yield "{$phpVersion->asDotSeparated()},apk,$kinds[0],$groups[0],OTEL_PHP_TESTS_PHP_ZTS=true";
+        yield "{$phpVersion->asDotSeparated()},deb,$kinds[1],$groups[0],OTEL_PHP_TESTS_PHP_ZTS=true";
     }
 
     /**
