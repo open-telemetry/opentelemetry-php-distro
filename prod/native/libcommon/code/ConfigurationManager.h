@@ -100,6 +100,7 @@ private:
         BUILD_OTEL_PHP_OPTION_METADATA(OTEL_PHP_MAX_SEND_QUEUE_SIZE, OptionMetadata::type::bytes, false),
         BUILD_OTEL_PHP_OPTION_METADATA(OTEL_PHP_ASYNC_TRANSPORT, OptionMetadata::type::boolean, false),
         BUILD_OTEL_PHP_OPTION_METADATA(OTEL_PHP_ASYNC_TRANSPORT_SHUTDOWN_TIMEOUT, OptionMetadata::type::duration, false),
+        BUILD_OTEL_PHP_OPTION_METADATA(OTEL_PHP_COORDINATOR_QUEUE_SEND_TIMEOUT, OptionMetadata::type::duration, false),
         BUILD_OTEL_PHP_OPTION_METADATA(OTEL_PHP_DEBUG_INSTRUMENT_ALL, OptionMetadata::type::boolean, false),
         BUILD_OTEL_PHP_OPTION_METADATA(OTEL_PHP_DEBUG_PHP_HOOKS_ENABLED, OptionMetadata::type::boolean, false),
         BUILD_OTEL_PHP_OPTION_METADATA(OTEL_PHP_ATTR_HOOKS_ENABLED, OptionMetadata::type::boolean, false),

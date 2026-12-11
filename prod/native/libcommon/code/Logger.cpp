@@ -13,23 +13,24 @@ namespace opentelemetry::php {
 using namespace std::string_literals;
 
 void Logger::setLogFeatures(std::unordered_map<opentelemetry::php::LogFeature, LogLevel> features) {
-    features_ = std::move(features);
+    features_.store(std::make_shared<const std::unordered_map<opentelemetry::php::LogFeature, LogLevel>>(std::move(features)), std::memory_order_release);
 }
 
 bool Logger::doesFeatureMeetsLevelCondition(LogLevel level, LogFeature feature) const {
-    if (features_.empty()) {
+    auto const features = features_.load(std::memory_order_acquire);
+    if (!features || features->empty()) {
         return doesMeetsLevelCondition(level);
     }
 
     {
-        auto found = features_.find(feature);
-        if (found != std::end(features_)) {
+        auto found = features->find(feature);
+        if (found != std::end(*features)) {
             return level <= found->second;
         }
     }
 
-    auto found = features_.find(LogFeature::ALL);
-    if (found != std::end(features_)) {
+    auto found = features->find(LogFeature::ALL);
+    if (found != std::end(*features)) {
         return level <= found->second;
     }
 
@@ -192,10 +193,10 @@ void LoggerSinkFile::setLevel(LogLevel level) {
 
 
 void LoggerSinkFile::writeLog(std::string const &formattedOutput, std::string_view message, std::string_view time, std::string_view level, std::string_view process) const {
+    std::lock_guard<SpinLock> lock(spinLock_);
     if (fd_ < 0) {
         return;
     }
-    // mt-safe (multithread)
     [[maybe_unused]] auto rv = ::write(fd_, formattedOutput.c_str(), formattedOutput.length());
 }
 

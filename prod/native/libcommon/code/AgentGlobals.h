@@ -39,6 +39,7 @@ class OptionValueProviderInterface;
 }
 namespace coordinator {
 class CoordinatorConfigurationProvider;
+class CoordinatorConfigurationReader;
 class CoordinatorSharedDataQueue;
 class ChunkedMessageProcessor;
 class WorkerRegistrar;
@@ -57,16 +58,22 @@ public:
         std::shared_ptr<PhpBridgeInterface> bridge,
         std::shared_ptr<InstrumentedFunctionHooksStorageInterface> hooksStorage,
         std::shared_ptr<InferredSpans> inferredSpans,
-        std::shared_ptr<coordinator::CoordinatorSharedDataQueue> sharedDataQueue,
         std::shared_ptr<coordinator::CoordinatorConfigurationProvider> sharedCoordinatorConfigProvider,
-        std::shared_ptr<config::OptionValueProviderInterface> optionValueProvider);
+        std::shared_ptr<config::OptionValueProviderInterface> optionValueProvider,
+        // process-wide objects (shared by all threads in ZTS), created by ProcessState
+        std::shared_ptr<ForkableRegistry> processForkableRegistry,
+        std::shared_ptr<SharedMemoryState> sharedMemory,
+        std::shared_ptr<coordinator::ChunkedMessageProcessor> processor,
+        std::shared_ptr<transport::HttpTransportAsyncInterface> httpTransportAsync,
+        std::shared_ptr<coordinator::WorkerRegistrar> workerRegistrar);
 
     ~AgentGlobals();
 
     std::shared_ptr<PeriodicTaskExecutor> getPeriodicTaskExecutor();
 
     std::shared_ptr<VendorCustomizationsInterface> vendorCustomizations_;
-    std::shared_ptr<ForkableRegistry> forkableRegistry_;
+    std::shared_ptr<ForkableRegistry> processForkableRegistry_; // process-wide: forkables that exist once per process (worker registrar)
+    std::shared_ptr<ForkableRegistry> forkableRegistry_; // per thread: forkables owned by this thread's globals (periodic task executor)
     std::shared_ptr<ConfigurationManager> configManager_;
     std::shared_ptr<ConfigurationStorage> config_;
     std::shared_ptr<LoggerInterface> logger_;
@@ -75,7 +82,7 @@ public:
     std::shared_ptr<LoggerSinkFile> logSinkFile_;
     std::shared_ptr<PhpBridgeInterface> bridge_;
     std::shared_ptr<SharedMemoryState> sharedMemory_;
-    std::shared_ptr<coordinator::CoordinatorConfigurationProvider> coordinatorConfigProvider_;
+    std::shared_ptr<coordinator::CoordinatorConfigurationReader> coordinatorConfigReader_; // per thread view of the process-wide config provider
     std::shared_ptr<coordinator::ChunkedMessageProcessor> processor_;
     std::shared_ptr<transport::HttpTransportAsyncInterface> httpTransportAsync_;
     std::shared_ptr<DependencyAutoLoaderGuard> dependencyAutoLoaderGuard_;
@@ -86,6 +93,9 @@ public:
     std::shared_ptr<RequestScope> requestScope_;
 
     std::shared_ptr<coordinator::WorkerRegistrar> workerRegistrar_;
+
+    bool threadStartupDone_ = false;
+    bool threadActive_ = false; // set by threadStartup() when the extension is supported, enabled and configured for this thread
 };
 
 } // namespace opentelemetry::php

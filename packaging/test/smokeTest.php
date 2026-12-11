@@ -15,6 +15,15 @@ if (array_search("opentelemetry_distro", get_loaded_extensions()) === false) {
 }
 echo CGREEN."OK\n".CDEF;
 
+echo "Checking if the native library matches thread safety of PHP (ZTS: " . (PHP_ZTS ? "yes" : "no") . "): ";
+$mapsContent = file_get_contents('/proc/self/maps');
+$loadedZtsLib = $mapsContent !== false && preg_match('/opentelemetry_php_distro_\d+_zts\.so/', $mapsContent) === 1;
+if ($loadedZtsLib !== (bool)PHP_ZTS) {
+    echo CRED."FAILED. Loaded native library is " . ($loadedZtsLib ? "" : "not ") . "the _zts one\n".CDEF;
+    exit(1);
+}
+echo CGREEN."OK\n".CDEF;
+
 echo "Looking for internal function 'OpenTelemetry\Distro\is_enabled': ";
 if (array_search("OpenTelemetry\Distro\is_enabled", get_extension_funcs("opentelemetry_distro")) === false) {
     echo CRED."FAILED. OpenTelemetry PHP Distro extension function 'OpenTelemetry\Distro\is_enabled' not found\n".CDEF;

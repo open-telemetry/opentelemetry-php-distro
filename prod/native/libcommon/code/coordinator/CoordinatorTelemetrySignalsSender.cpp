@@ -61,7 +61,7 @@ void CoordinatorTelemetrySignalsSender::enqueue(uint64_t endpointHash, std::span
     }
 
     if (!sendPayload_(serializedCommand)) {
-        ELOG_WARNING(logger_, COORDINATOR, "CoordinatorTelemetrySignalsSender: Dropping payload. Endpoint hash: %zu, payload size: {}", endpointHash, payload.size());
+        ELOG_WARNING(logger_, COORDINATOR, "CoordinatorTelemetrySignalsSender: Dropping payload. Endpoint hash: {}, payload size: {}", endpointHash, payload.size());
     }
 }
 

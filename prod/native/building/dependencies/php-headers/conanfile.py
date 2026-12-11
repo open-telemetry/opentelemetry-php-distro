@@ -42,6 +42,8 @@ class PhpHeadersForPHPConan(ConanFile):
     def getPHPVersions(self):
         num = re.findall(r'\d+', self.name)
         self.php_major_version = num[0]
+        # package php-headers-<ver>_zts holds headers configured with --enable-zts (ZTS and TSRM macros in php_config.h)
+        self.zts = self.name.endswith("_zts")
         self.php_source_info = self.conan_data["sources"][self.php_major_version][self.platform]
         self.output.info(f"PHP source code version: {self.php_source_info['version']}")
         self.php_source_info['url'] = self.php_source_info['url'].format(self.php_source_info['version'])
@@ -61,6 +63,7 @@ class PhpHeadersForPHPConan(ConanFile):
         tc.generate()
 
     def build(self):
+        self.getPHPVersions()
         env = Environment()
         args = []
         if self.options.with_xml_sqlite:
@@ -71,6 +74,9 @@ class PhpHeadersForPHPConan(ConanFile):
             env.define('SQLITE_CFLAGS', f"-I{os.path.join(self.dependencies['sqlite3'].package_folder, self.dependencies['sqlite3'].cpp_info.includedirs[0])}")
         else:
             args = ["--disable-xml", "--without-libxml", "--without-sqlite3", "--disable-dom", "--without-pdo-sqlite", "--disable-simplexml", "--disable-xmlreader", "--disable-xmlwriter"]
+
+        if self.zts:
+            args.append("--enable-zts")
 
         # Build the source
         with chdir(self, os.path.join(self.source_folder, self.source_temp_dir)):

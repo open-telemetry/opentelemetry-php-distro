@@ -11,25 +11,57 @@
 
 namespace opentelemetry::php {
 
+// pthread_atfork callbacks run on whichever thread calls fork(), which is not necessarily a PHP thread.
+#ifdef ZTS
+static bool hasThreadGlobals() {
+    // OTEL_G() needs the TSRM context of the calling thread
+    return tsrm_get_ls_cache() != nullptr && OTEL_G(globals) != nullptr;
+}
+#else
+static bool hasThreadGlobals() {
+    return OTEL_G(globals) != nullptr;
+}
+#endif
+
 static void beforeFork() {
-    ELOGF_NF_DEBUG(OTEL_GL(logger_), "Before process fork (i.e., in parent context); its parent (i.e., grandparent) PID: %d", static_cast<int>(opentelemetry::osutils::getParentProcessId()));
-    // TODO implement forkable registry
-    if (OTEL_G(globals) && OTEL_G(globals)->forkableRegistry_) {
-        OTEL_G(globals)->forkableRegistry_->preFork();
+    if (!hasThreadGlobals()) {
+        return;
+    }
+    auto globals = OTEL_G(globals);
+    ELOGF_NF_DEBUG(globals->logger_, "Before process fork (i.e., in parent context); its parent (i.e., grandparent) PID: %d", static_cast<int>(opentelemetry::osutils::getParentProcessId()));
+    if (globals->processForkableRegistry_) {
+        globals->processForkableRegistry_->preFork();
+    }
+    if (globals->forkableRegistry_) {
+        globals->forkableRegistry_->preFork();
     }
 }
 
 static void afterForkInParent() {
-    ELOGF_NF_DEBUG(OTEL_GL(logger_), "After process fork (in parent context)");
-    if (OTEL_G(globals) && OTEL_G(globals)->forkableRegistry_) {
-        OTEL_G(globals)->forkableRegistry_->postFork(false);
+    if (!hasThreadGlobals()) {
+        return;
+    }
+    auto globals = OTEL_G(globals);
+    ELOGF_NF_DEBUG(globals->logger_, "After process fork (in parent context)");
+    if (globals->processForkableRegistry_) {
+        globals->processForkableRegistry_->postFork(false);
+    }
+    if (globals->forkableRegistry_) {
+        globals->forkableRegistry_->postFork(false);
     }
 }
 
 static void afterForkInChild() {
-    ELOGF_NF_DEBUG(OTEL_GL(logger_), "After process fork (in child context); parent PID: %d", static_cast<int>(opentelemetry::osutils::getParentProcessId()));
-    if (OTEL_G(globals) && OTEL_G(globals)->forkableRegistry_) {
-        OTEL_G(globals)->forkableRegistry_->postFork(true);
+    if (!hasThreadGlobals()) {
+        return;
+    }
+    auto globals = OTEL_G(globals);
+    ELOGF_NF_DEBUG(globals->logger_, "After process fork (in child context); parent PID: %d", static_cast<int>(opentelemetry::osutils::getParentProcessId()));
+    if (globals->processForkableRegistry_) {
+        globals->processForkableRegistry_->postFork(true);
+    }
+    if (globals->forkableRegistry_) {
+        globals->forkableRegistry_->postFork(true);
     }
 }
 

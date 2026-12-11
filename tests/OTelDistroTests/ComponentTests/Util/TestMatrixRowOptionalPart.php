@@ -22,6 +22,11 @@ final class TestMatrixRowOptionalPart implements LoggableInterface
     public const KEY_VALUE_SEPARATOR = '=';
 
     /**
+     * Not a prod option: tells tools/test/component/test_packages_one_matrix_row_in_docker.sh to run the tests with a thread safe (ZTS) PHP
+     */
+    public const TESTS_PHP_ZTS_KEY = 'OTEL_PHP_TESTS_PHP_ZTS';
+
+    /**
      * @param OptionsForProdMap $prodOptions
      */
     private function __construct(
@@ -49,6 +54,9 @@ final class TestMatrixRowOptionalPart implements LoggableInterface
             $dbgCtx->add(compact('keyValueArr'));
             Assert::assertCount(2, AssertEx::isArray($keyValueArr));
             $envVarName = $keyValueArr[0];
+            if ($envVarName === self::TESTS_PHP_ZTS_KEY) {
+                continue;
+            }
             $optName = AssertEx::notNull(OptionForProdName::tryToFindByEnvVarName($envVarName));
             Assert::assertFalse($prodOptions->hasKey($optName));
             $prodOptions->put($optName, $keyValueArr[1]);
