@@ -10,6 +10,13 @@ Do not run OpenTelemetry PHP Distro together with another PHP APM or OpenTelemet
 
 If `open_basedir` is enabled in `php.ini`, the distro installation path must be included in allowed paths, otherwise the agent may fail to load.
 
+## Thread-safe (ZTS) PHP
+
+With a thread-safe PHP (for example Apache with the `event` or `worker` MPM, or CLI scripts that use `parallel`):
+
+- All threads of all processes send their telemetry to one coordinator process through a queue with a limited size. When the queue is full, the data that does not fit is dropped, which is reported as a warning in the distro log (`failed to send chunked message` or `Dropping payload`). Heavy bursts of requests can therefore lose some telemetry. `OTEL_PHP_COORDINATOR_QUEUE_SEND_TIMEOUT` makes the application wait for room in the queue, which loses less data but delays the application. See [Configuration](../reference/configuration.md).
+- With inferred spans enabled, every thread that runs a request with inferred spans enabled gets its own sampling thread. The inferred spans hooks are installed once per process, and a thread with inferred spans disabled does not run them.
+
 ## `xdebug`
 
 Running with `xdebug` is not recommended in production and may cause stability or memory issues in instrumented processes.
