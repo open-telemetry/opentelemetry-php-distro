@@ -66,6 +66,7 @@ opentelemetry_distro.enabled=true
 | --- | --- | --- | --- |
 | `OTEL_PHP_ASYNC_TRANSPORT` | `true` | `true` or `false` | Enables background transfer of telemetry |
 | `OTEL_PHP_ASYNC_TRANSPORT_SHUTDOWN_TIMEOUT` | `30s` | Duration (`ms`, `s`, `m`) | Flush timeout at shutdown |
+| `OTEL_PHP_COORDINATOR_QUEUE_SEND_TIMEOUT` | `0` | Duration (`ms`, `s`, `m`) | How long the application waits for room in the queue to the coordinator process when the queue is full. `0` does not wait, the telemetry that does not fit is dropped and a warning is logged. A longer wait loses less telemetry in bursts but delays the application |
 | `OTEL_PHP_MAX_SEND_QUEUE_SIZE` | `2MB` | Integer with optional `B`, `MB`, `GB` | Max async buffer size per worker |
 
 ### Logging

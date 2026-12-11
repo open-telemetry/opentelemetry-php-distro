@@ -4,6 +4,7 @@
 #include "gmock/gmock.h"
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -191,6 +192,8 @@ TEST(ChunkedMessageProcessorThreadsTest, MultiChunkMessagesFromManyThreadsArrive
             ++badPayload;
         }
     });
+    // waiting for free slots keeps the senders from dropping the chunks while the receiver is busy
+    processor.setSendTimeout(std::chrono::seconds(5));
 
     constexpr size_t threads = 8;
     constexpr size_t perThread = 3000;
@@ -252,5 +255,102 @@ TEST(ChunkedMessageProcessorThreadsTest, EnqueueReportsFullQueue) {
     size_t n = 0;
     ASSERT_TRUE(queue.tryReceiveMessage(msg, sizeof(msg), n));
     EXPECT_TRUE(queue.enqueueMessage(msg, sizeof(msg)));
+}
+
+namespace {
+
+class CapturingLogger : public opentelemetry::php::LoggerInterface {
+public:
+    explicit CapturingLogger(bool traceEnabled) : traceEnabled_(traceEnabled) {
+    }
+
+    void log(LogLevel, const std::string &message) const override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        messages_.push_back(message);
+    }
+    void printf(LogLevel, const char *, ...) const override {
+    }
+    bool doesMeetsLevelCondition(LogLevel) const override {
+        return traceEnabled_;
+    }
+    bool doesFeatureMeetsLevelCondition(LogLevel, opentelemetry::php::LogFeature) const override {
+        return traceEnabled_;
+    }
+    LogLevel getMaxLogLevel() const override {
+        return traceEnabled_ ? LogLevel::logLevel_trace : LogLevel::logLevel_off;
+    }
+    void setLogFeatures(std::unordered_map<opentelemetry::php::LogFeature, LogLevel>) override {
+    }
+
+    size_t countContaining(const std::string &text) const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return static_cast<size_t>(std::count_if(messages_.begin(), messages_.end(), [&](auto const &m) { return m.find(text) != std::string::npos; }));
+    }
+
+private:
+    bool traceEnabled_;
+    mutable std::mutex mutex_;
+    mutable std::vector<std::string> messages_;
+};
+
+// Sends and receives messages for a bit more than two seconds, the statistics are logged once per second and collected from the second window on
+size_t runConsumerAndCountStatsLogs(bool traceEnabled) {
+    auto log = std::make_shared<CapturingLogger>(traceEnabled);
+    auto queue = std::make_shared<CoordinatorSharedDataQueue>(log);
+    ChunkedMessageProcessor processor(log, queue, [](const std::span<const std::byte>) {});
+    char buffer[CoordinatorSharedDataQueue::maxMqPayloadSize];
+
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(2300);
+    while (std::chrono::steady_clock::now() < end) {
+        processor.sendPayload(std::string(100, 'x'));
+        while (processor.tryReceiveMessage(buffer, sizeof(buffer))) {
+        }
+    }
+    return log->countContaining("consumer, last");
+}
+
+} // namespace
+
+TEST(ChunkedMessageProcessorThreadsTest, ConsumerStatisticsAreLoggedOnlyWhenTraceIsOn) {
+    EXPECT_GE(runConsumerAndCountStatsLogs(true), 1u);
+    EXPECT_EQ(runConsumerAndCountStatsLogs(false), 0u);
+}
+
+TEST(ChunkedMessageProcessorThreadsTest, EnqueueWaitsForRoomOnlyWhenTimeoutIsSet) {
+    using namespace std::chrono;
+    auto log = std::make_shared<opentelemetry::php::Logger>(std::vector<std::shared_ptr<LoggerSinkInterface>>());
+    CoordinatorSharedDataQueue queue(log);
+    char msg[CoordinatorSharedDataQueue::maxMqPayloadSize] = {};
+    for (size_t i = 0; i < CoordinatorSharedDataQueue::maxQueueSize; ++i) {
+        ASSERT_TRUE(queue.enqueueMessage(msg, sizeof(msg)));
+    }
+
+    auto start = steady_clock::now();
+    EXPECT_FALSE(queue.enqueueMessage(msg, sizeof(msg), milliseconds(0)));
+    EXPECT_LT(steady_clock::now() - start, milliseconds(20)) << "a zero timeout must not wait";
+
+    start = steady_clock::now();
+    EXPECT_FALSE(queue.enqueueMessage(msg, sizeof(msg), milliseconds(50)));
+    EXPECT_GE(steady_clock::now() - start, milliseconds(40)) << "a positive timeout waits for room";
+}
+
+TEST(ChunkedMessageProcessorThreadsTest, SendPayloadDoesNotWaitByDefault) {
+    using namespace std::chrono;
+    auto log = std::make_shared<opentelemetry::php::Logger>(std::vector<std::shared_ptr<LoggerSinkInterface>>());
+    auto queue = std::make_shared<CoordinatorSharedDataQueue>(log);
+    ChunkedMessageProcessor processor(log, queue, [](const std::span<const std::byte>) {});
+    char msg[CoordinatorSharedDataQueue::maxMqPayloadSize] = {};
+    for (size_t i = 0; i < CoordinatorSharedDataQueue::maxQueueSize; ++i) {
+        ASSERT_TRUE(queue->enqueueMessage(msg, sizeof(msg)));
+    }
+
+    const auto start = steady_clock::now();
+    EXPECT_FALSE(processor.sendPayload(std::string(100, 'x')));
+    EXPECT_LT(steady_clock::now() - start, milliseconds(20));
+
+    processor.setSendTimeout(milliseconds(50));
+    const auto start2 = steady_clock::now();
+    EXPECT_FALSE(processor.sendPayload(std::string(100, 'x')));
+    EXPECT_GE(steady_clock::now() - start2, milliseconds(40));
 }
 }

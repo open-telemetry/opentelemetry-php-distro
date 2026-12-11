@@ -18,16 +18,18 @@ struct CoordinatorPayload {
 struct CoordinatorSharedDataQueue {
 public:
     constexpr static size_t maxMqPayloadSize = sizeof(CoordinatorPayload);
-    constexpr static size_t maxQueueSize = 100;
+    constexpr static size_t maxQueueSize = 1000; // about 4 MB of anonymous shared memory, pages are committed when used
 
     CoordinatorSharedDataQueue(std::shared_ptr<LoggerInterface> logger) : logger_(std::move(logger)) {
     }
 
-    // Waits up to `timeout` for a free slot when the queue is full. Returns false if the message was not stored.
-    bool enqueueMessage(const void *data, size_t size, std::chrono::milliseconds timeout = std::chrono::milliseconds(10)) {
+    // Waits up to `timeout` for a free slot when the queue is full, a zero timeout does not wait at all.
+    // Returns false if the message was not stored.
+    bool enqueueMessage(const void *data, size_t size, std::chrono::milliseconds timeout = std::chrono::milliseconds(0)) {
         try {
             // system_clock, same as for timed_receive: Boost.Interprocess timed operations use it
-            if (!queue_->timed_send(data, size, 0, std::chrono::system_clock::now() + timeout)) { // the queue is still full, the message is not stored
+            const bool sent = timeout.count() <= 0 ? queue_->try_send(data, size, 0) : queue_->timed_send(data, size, 0, std::chrono::system_clock::now() + timeout);
+            if (!sent) { // the queue is still full, the message is not stored
                 if (logger_) {
                     ELOG_DEBUG(logger_, COORDINATOR, "CoordinatorProcess: message_queue is full, message dropped");
                 }
@@ -39,6 +41,15 @@ public:
                 ELOG_DEBUG(logger_, COORDINATOR, "CoordinatorProcess: message_queue send failed: {}", ex.what());
             }
             return false;
+        }
+    }
+
+    // Number of messages waiting in the queue. It takes the queue lock, so use it rarely (diagnostics only).
+    size_t numMessages() {
+        try {
+            return queue_->get_num_msg();
+        } catch (boost::interprocess::interprocess_exception &) {
+            return 0;
         }
     }
 
