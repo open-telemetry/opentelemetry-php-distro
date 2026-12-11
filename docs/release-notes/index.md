@@ -1,3 +1,15 @@
+## 0.9.1
+
+### This release is based on the following OpenTelemetry PHP packages:
+
+- [open-telemetry/api 1.13.0](https://packagist.org/packages/open-telemetry/api#1.13.0)
+- [open-telemetry/sdk 1.17.0](https://packagist.org/packages/open-telemetry/sdk#1.17.0)
+- [open-telemetry/context 1.7.0](https://packagist.org/packages/open-telemetry/context#1.7.0)
+
+### What's changed
+
+- fix: bump guzzlehttp/guzzle to 7.18.0 to fix security vulnerabilities (GHSA-q8xj-qg45-4pvq, GHSA-fhrc-5gm6-wm85). Other PHP dependencies were updated to their latest compatible versions.
+
 ## 0.9.0
 
 ### This release is based on the following OpenTelemetry PHP packages:
