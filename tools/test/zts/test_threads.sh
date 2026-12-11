@@ -9,7 +9,7 @@ BUILD_ARCHITECTURE="linux-x86-64"
 PHP_VERSION="8.5"
 
 show_help() {
-    echo "Usage: $0 [--php_version <version>] [--build_architecture <arch>] [--long_lived_threads <n>] [--short_lived_threads_per_batch <n>] [--short_lived_batches <n>]"
+    echo "Usage: $0 [--php_version <version>] [--build_architecture <arch>] [--long_lived_threads <n>] [--short_lived_threads_per_batch <n>] [--short_lived_batches <n>] [--inferred_spans]"
     echo
     echo "Loads the ZTS build of the extension (prod/native/_build/<arch>-release, php code from _BUILT/php_code_for_packages) into a ZTS PHP with the parallel"
     echo "extension and runs PHP code in many threads: long lived ones, and batches of short lived ones. Checks that every thread goes through the whole"
@@ -27,6 +27,7 @@ parse_args() {
             --long_lived_threads) export ZTS_TEST_LONG_LIVED_THREADS="$2"; shift ;;
             --short_lived_threads_per_batch) export ZTS_TEST_SHORT_LIVED_THREADS_PER_BATCH="$2"; shift ;;
             --short_lived_batches) export ZTS_TEST_SHORT_LIVED_BATCHES="$2"; shift ;;
+            --inferred_spans) export ZTS_TEST_INFERRED_SPANS=true ;;
             --help) show_help; exit 0 ;;
             *) echo "Unknown parameter passed: $1"; show_help; exit 1 ;;
         esac
@@ -58,7 +59,7 @@ TEST_IMAGE="otel-php-distro-zts-threads-test:${PHP_VERSION}"
 docker build --build-arg "PHP_IMAGE=${PHP_IMAGE}" -t "${TEST_IMAGE}" "${TEST_DIR}"
 
 docker_env_args=()
-for _name in ZTS_TEST_LONG_LIVED_THREADS ZTS_TEST_SHORT_LIVED_THREADS_PER_BATCH ZTS_TEST_SHORT_LIVED_BATCHES; do
+for _name in ZTS_TEST_LONG_LIVED_THREADS ZTS_TEST_SHORT_LIVED_THREADS_PER_BATCH ZTS_TEST_SHORT_LIVED_BATCHES ZTS_TEST_INFERRED_SPANS; do
     if [[ -n "${!_name:-}" ]]; then docker_env_args+=(-e "${_name}=${!_name}"); fi
 done
 

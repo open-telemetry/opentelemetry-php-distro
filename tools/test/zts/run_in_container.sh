@@ -7,6 +7,11 @@ FAILED=0
 
 export OTEL_PHP_BOOTSTRAP_PHP_PART_FILE=/code/bootstrap_php_part.php
 export OTEL_PHP_LOG_LEVEL_STDERR=DEBUG
+if [ "${ZTS_TEST_INFERRED_SPANS:-}" = "true" ]; then
+    # every thread that runs a request with inferred spans enabled gets its own sampling thread
+    export OTEL_PHP_INFERRED_SPANS_ENABLED=true
+    export OTEL_PHP_INFERRED_SPANS_SAMPLING_INTERVAL=5ms
+fi
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8082
 
 mkdir -p /collector && cp /test/collector.php /collector/index.php
@@ -42,6 +47,10 @@ check "every started thread was shut down (GSHUTDOWN == threadStartup)" "$([ "${
 check "every thread released its globals (AgentGlobals shutdown == threadStartup)" "$([ "${GLOBALS_SHUTDOWNS}" -eq "${THREAD_STARTUPS}" ]; echo $?)"
 check "telemetry from every thread reached the collector (requests >= threads)" "$([ "${COLLECTOR_REQUESTS}" -ge "${THREAD_STARTUPS}" ]; echo $?)"
 check "no warnings, errors or critical messages in the distro log" "$([ "${PROBLEMS}" -eq 0 ]; echo $?)"
+if [ "${ZTS_TEST_INFERRED_SPANS:-}" = "true" ]; then
+    check "inferred spans hooks were installed once per process" "$([ "$(count 'Hooked into zend_execute_internal')" -eq 1 ]; echo $?)"
+    check "sampling threads were resumed for requests (resuming inferred spans thread)" "$([ "$(count 'resuming inferred spans thread')" -gt 0 ]; echo $?)"
+fi
 check "no crash markers in the output" "$([ "${CRASHES}" -eq 0 ]; echo $?)"
 check "one coordinator process (at most the main and the coordinator process log as coordinator)" "$([ "${PIDS_WITH_COORDINATOR_LOGS}" -le 2 ]; echo $?)"
 
