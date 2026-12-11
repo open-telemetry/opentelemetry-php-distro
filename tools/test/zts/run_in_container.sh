@@ -20,9 +20,17 @@ php -S 127.0.0.1:8082 -t /collector /collector/index.php > /tmp/collector.out 2>
 COLLECTOR_PID=$!
 sleep 1
 
-php -d extension=/otel/opentelemetry_php_distro_loader.so /test/threads.php > "${LOG}" 2>&1
+if [ "${ZTS_TEST_TSAN:-}" = "true" ]; then
+    # libtsan has to be loaded before everything else. die_after_fork=0: the extension forks the coordinator process.
+    mkdir -p /tmp/tsan
+    export TSAN_OPTIONS="log_path=/tmp/tsan/report die_after_fork=0 report_signal_unsafe=0 exitcode=0 history_size=4"
+    LD_PRELOAD=/otel/libtsan.so.2 php -d extension=/otel/opentelemetry_php_distro_loader.so /test/threads.php > "${LOG}" 2>&1
+else
+    php -d extension=/otel/opentelemetry_php_distro_loader.so /test/threads.php > "${LOG}" 2>&1
+fi
 EXIT_CODE=$?
-sleep 3
+# everything is several times slower under TSan, including the coordinator process exporting the data
+if [ "${ZTS_TEST_TSAN:-}" = "true" ]; then sleep 20; else sleep 3; fi
 kill "${COLLECTOR_PID}" 2>/dev/null
 
 count() { grep -a -c -E "$1" "${LOG}"; }
@@ -46,16 +54,32 @@ check "both phases finished" "$([ "$(count '^phase[12] ok')" -eq 2 ]; echo $?)"
 check "more than one thread went through the extension lifecycle" "$([ "${THREAD_STARTUPS}" -gt 1 ]; echo $?)"
 check "every started thread was shut down (GSHUTDOWN == threadStartup)" "$([ "${GSHUTDOWNS}" -eq "${THREAD_STARTUPS}" ]; echo $?)"
 check "every thread released its globals (AgentGlobals shutdown == threadStartup)" "$([ "${GLOBALS_SHUTDOWNS}" -eq "${THREAD_STARTUPS}" ]; echo $?)"
-check "telemetry from every thread reached the collector (requests >= threads)" "$([ "${COLLECTOR_REQUESTS}" -ge "${THREAD_STARTUPS}" ]; echo $?)"
-check "no warnings, errors or critical messages in the distro log" "$([ "${PROBLEMS}" -eq 0 ]; echo $?)"
+if [ "${ZTS_TEST_TSAN:-}" != "true" ]; then
+    # Under TSan the forked coordinator process does not consume the queue, so nothing reaches the collector and the senders log drops.
+    # The TSan run is only about data races, crashes and the thread lifecycle.
+    check "telemetry from every thread reached the collector (requests >= threads)" "$([ "${COLLECTOR_REQUESTS}" -ge "${THREAD_STARTUPS}" ]; echo $?)"
+    check "no warnings, errors or critical messages in the distro log" "$([ "${PROBLEMS}" -eq 0 ]; echo $?)"
+fi
 if [ "${ZTS_TEST_INFERRED_SPANS:-}" = "true" ]; then
     check "inferred spans hooks were installed once per process" "$([ "$(count 'Hooked into zend_execute_internal')" -eq 1 ]; echo $?)"
     check "sampling threads were resumed for requests (resuming inferred spans thread)" "$([ "$(count 'resuming inferred spans thread')" -gt 0 ]; echo $?)"
 fi
+if [ "${ZTS_TEST_TSAN:-}" = "true" ]; then
+    TSAN_REPORTS=$(cat /tmp/tsan/report* 2>/dev/null | grep -a -c 'WARNING: ThreadSanitizer')
+    echo "ThreadSanitizer reports: ${TSAN_REPORTS}"
+    cat /tmp/tsan/report* 2>/dev/null | grep -a 'SUMMARY: ThreadSanitizer' | sed -E 's/ \(\/[^)]*\)//' | sort | uniq -c | sort -rn | head -n 30
+    check "no ThreadSanitizer reports" "$([ "${TSAN_REPORTS}" -eq 0 ]; echo $?)"
+fi
 check "no crash markers in the output" "$([ "${CRASHES}" -eq 0 ]; echo $?)"
 check "one coordinator process (at most the main and the coordinator process log as coordinator)" "$([ "${PIDS_WITH_COORDINATOR_LOGS}" -le 2 ]; echo $?)"
 
-if [ "${FAILED}" -ne 0 ]; then
+if [ "${FAILED}" -ne 0 ] || [ "${ZTS_TEST_DUMP:-}" = "true" ]; then
+    echo "--- distinct warnings/errors (count, message):"
+    grep -a -E '\[WARNING \]|\[ERROR   \]|\[CRITICAL\]' "${LOG}" | sed -E 's/^\[OTEL\] \[[^]]*\] \[[^]]*\] //; s/[0-9]+/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 10
+    echo "--- all messages (without polling), distinct:"
+    grep -a -E '^\[OTEL\]' "${LOG}" | grep -a -v -E 'parent process has exited|message_queue is full|\[INSTRUMENTATION\]' | sed -E 's/^\[OTEL\] \[[^]]*\] \[[^]]*\] //; s/[0-9]+/N/g' | cut -c1-220 | sort | uniq -c | sort -rn | head -n 60
+    echo "--- collector stderr/stdout (tail):"
+    tail -n 5 /tmp/collector.out 2>/dev/null | cut -c1-200
     echo "--- last 40 lines of the output:"
     tail -n 40 "${LOG}" | cut -c1-240
 fi
