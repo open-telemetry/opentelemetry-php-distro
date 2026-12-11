@@ -34,7 +34,8 @@ THREAD_STARTUPS=$(count 'threadStartup entered')
 GSHUTDOWNS=$(count 'GSHUTDOWN called')
 GLOBALS_SHUTDOWNS=$(count 'AgentGlobals shutdown')
 COLLECTOR_REQUESTS=$(wc -l < /tmp/collector.log 2>/dev/null || echo 0)
-PROBLEMS=$(count '\[WARNING \]|\[ERROR   \]|\[CRITICAL\]')
+# The native and PHP parts of local builds can come from different commits, so the version mismatch warning is ignored
+PROBLEMS=$(grep -a -E '\[WARNING \]|\[ERROR   \]|\[CRITICAL\]' "${LOG}" | grep -a -v -c -E 'Native part and PHP part versions do NOT match')
 CRASHES=$(grep -a -c -i -E 'segmentation|fatal error|assertion|terminate called' "${LOG}")
 PIDS_WITH_COORDINATOR_LOGS=$(grep -a '\[COORDINATOR\]' "${LOG}" | sed -E 's/.*\] \[([0-9]+)\/[0-9]+\].*/\1/' | sort -u | wc -l)
 

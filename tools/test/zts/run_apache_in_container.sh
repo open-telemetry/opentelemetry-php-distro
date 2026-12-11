@@ -12,6 +12,11 @@ export OTEL_PHP_BOOTSTRAP_PHP_PART_FILE=/code/bootstrap_php_part.php
 # coordinator. Override with ZTS_TEST_LOG_FEATURES (OTEL_PHP_LOG_FEATURES format).
 export OTEL_PHP_LOG_LEVEL_STDERR=DEBUG
 export OTEL_PHP_LOG_FEATURES="${ZTS_TEST_LOG_FEATURES:-ALL=INFO,MODULE=DEBUG,COORDINATOR=DEBUG,TRANSPORT=WARNING}"
+if [ "${ZTS_TEST_INFERRED_SPANS:-}" = "true" ]; then
+    # every worker thread that runs a request with inferred spans enabled gets its own sampling thread
+    export OTEL_PHP_INFERRED_SPANS_ENABLED=true
+    export OTEL_PHP_INFERRED_SPANS_SAMPLING_INTERVAL=5ms
+fi
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8082
 
 mkdir -p /collector && cp /test/collector.php /collector/index.php
@@ -63,9 +68,10 @@ COMPLETE_REQUESTS=${COMPLETE_REQUESTS:-0}
 THREAD_STARTUPS=$(count 'threadStartup entered')
 GSHUTDOWNS=$(count 'GSHUTDOWN called')
 CRASHES=$(grep -a -c -i -E 'segmentation|exit signal|terminate called|assertion' "${APACHE_LOG}")
+# The native and PHP parts of local builds can come from different commits (the version mismatch warning is ignored below).
 # Dropped telemetry because the coordinator queue is full is a known overload effect, reported as a number but not a failure
 DROPS=$(count 'failed to send chunked message|Dropping payload|failed to send EstablishConnectionCommand')
-PROBLEMS=$(grep -a -E '\[WARNING \]|\[ERROR   \]|\[CRITICAL\]' "${APACHE_LOG}" | grep -a -v -c -E 'failed to send chunked message|Dropping payload|failed to send EstablishConnectionCommand')
+PROBLEMS=$(grep -a -E '\[WARNING \]|\[ERROR   \]|\[CRITICAL\]' "${APACHE_LOG}" | grep -a -v -c -E 'failed to send chunked message|Dropping payload|failed to send EstablishConnectionCommand|Native part and PHP part versions do NOT match')
 REGISTERED_CHILDREN=$(grep -a 'sent worker registration message' "${APACHE_LOG}" | sed -E 's/.*\] \[([0-9]+)\/[0-9]+\].*/\1/' | sort -u | wc -l)
 REGISTRATIONS_AT_COORDINATOR=$(grep -a 'WorkerRegistry: registering worker' "${APACHE_LOG}" | sed -E 's/.*process id ([0-9]+) and.*/\1/' | sort -u | wc -l)
 COLLECTOR_REQUESTS=$(wc -l < /tmp/collector.log 2>/dev/null || echo 0)
@@ -84,7 +90,7 @@ check "no warnings, errors or critical messages in the distro log" "$([ "${PROBL
 
 if [ "${PROBLEMS}" -gt 0 ]; then
     echo "--- warnings, errors and critical messages:"
-    grep -a -E '\[WARNING \]|\[ERROR   \]|\[CRITICAL\]' "${APACHE_LOG}" | grep -a -v -E 'failed to send chunked message|Dropping payload|failed to send EstablishConnectionCommand' | cut -c1-4000 | head -n 5
+    grep -a -E '\[WARNING \]|\[ERROR   \]|\[CRITICAL\]' "${APACHE_LOG}" | grep -a -v -E 'failed to send chunked message|Dropping payload|failed to send EstablishConnectionCommand|Native part and PHP part versions do NOT match' | cut -c1-4000 | head -n 5
 fi
 
 if [ "${FAILED}" -ne 0 ]; then
