@@ -61,7 +61,27 @@ void otel_observer_error_cb(int type, zend_string *error_filename, uint32_t erro
     errorHandling = false;
 }
 
+// The hooks of zend_execute_internal and zend_interrupt_function are process-wide: once any thread has inferred spans enabled they are installed for all threads.
+// In ZTS a thread that has inferred spans disabled in its own configuration must not be affected, so its calls go straight to the original functions.
+#ifdef ZTS
+static bool isInferredSpansEnabledForThisThread() {
+    auto globals = OTEL_G(globals);
+    return globals && globals->config_ && globals->config_->get().inferred_spans_enabled;
+}
+#else
+static bool isInferredSpansEnabledForThisThread() {
+    return true;
+}
+#endif
+
 static void otel_interrupt_function(zend_execute_data *execute_data) {
+    if (!isInferredSpansEnabledForThisThread()) {
+        if (Hooking::getInstance().getOriginalZendInterruptFunction()) {
+            Hooking::getInstance().getOriginalZendInterruptFunction()(execute_data);
+        }
+        return;
+    }
+
     ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "{}: interrupt", __FUNCTION__);
 
     OTEL_G(globals)->inferredSpans_->attachBacktraceIfInterrupted();
@@ -78,6 +98,15 @@ static void otel_interrupt_function(zend_execute_data *execute_data) {
 }
 
 static void otel_execute_internal(INTERNAL_FUNCTION_PARAMETERS) {
+    if (!isInferredSpansEnabledForThisThread()) {
+        if (Hooking::getInstance().getOriginalExecuteInternal()) {
+            Hooking::getInstance().getOriginalExecuteInternal()(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+        } else {
+            execute_internal(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+        }
+        return;
+    }
+
     zend_try {
         if (Hooking::getInstance().getOriginalExecuteInternal()) {
             Hooking::getInstance().getOriginalExecuteInternal()(INTERNAL_FUNCTION_PARAM_PASSTHRU);
@@ -120,8 +149,11 @@ static zend_op_array *otel_compile_file(zend_file_handle *file_handle, int type)
 void Hooking::enableInferredSpansHooks() {
     std::call_once(inferredSpansHooksOnce_, []() {
         ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "Hooked into zend_execute_internal and zend_interrupt_function");
-        zend_execute_internal = otel_execute_internal;
-        zend_interrupt_function = otel_interrupt_function;
+        // plain pointers read by the engine in all threads: store them atomically at least, so that a reader never sees a torn value
+        auto *const executeInternalHook = &otel_execute_internal;
+        auto *const interruptFunctionHook = &otel_interrupt_function;
+        __atomic_store(&zend_execute_internal, &executeInternalHook, __ATOMIC_RELEASE);
+        __atomic_store(&zend_interrupt_function, &interruptFunctionHook, __ATOMIC_RELEASE);
     });
 }
 
