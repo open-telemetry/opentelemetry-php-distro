@@ -93,6 +93,8 @@ final class PhpPartFacade
 
             InstrumentationBridge::singletonInstance()->bootstrap();
 
+            self::enableSdkAutoloadInFrankenPhp();
+
             self::registerAutoloaderForVendorDir();
             ScopedDepsBridge::load(self::$vendorCustomizations);
 
@@ -232,6 +234,22 @@ final class PhpPartFacade
     public static function getRemoteConfigConsumers(): array
     {
         return self::$remoteConfigConsumers;
+    }
+
+    /**
+     * The native part sets OTEL_PHP_AUTOLOAD_ENABLED for the process, but FrankenPHP has its own per-thread getenv() and putenv(),
+     * so PHP does not see it there. putenv() is per thread in FrankenPHP, so it is safe, unlike in other SAPIs where it changes
+     * the environment of the whole process and is undone when a request ends.
+     */
+    private static function enableSdkAutoloadInFrankenPhp(): void
+    {
+        if (PHP_SAPI !== 'frankenphp') {
+            return;
+        }
+
+        if (!putenv('OTEL_PHP_AUTOLOAD_ENABLED=true')) {
+            throw new DistroRuntimeException('putenv returned false');
+        }
     }
 
     private static function registerAutoloaderForVendorDir(): void
