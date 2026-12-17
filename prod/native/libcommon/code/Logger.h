@@ -4,7 +4,6 @@
 #include "LoggerInterface.h"
 #include "LoggerSinkInterface.h"
 #include "LogFeature.h"
-#include "SpinLock.h"
 
 #include <atomic>
 #include <memory>
@@ -51,7 +50,10 @@ private:
 
 class Logger : public LoggerInterface, public ForkableInterface {
 public:
-    Logger(std::vector<std::shared_ptr<LoggerSinkInterface>> sinks) : sinks_(std::make_shared<const sinks_t>(std::move(sinks))) {
+    Logger(std::vector<std::shared_ptr<LoggerSinkInterface>> sinks) {
+        auto initial = std::make_shared<const sinks_t>(std::move(sinks));
+        sinks_.store(initial.get(), std::memory_order_release);
+        retained_.push_back(std::move(initial));
     }
 
     void printf(LogLevel level, const char *format, ...) const override;
@@ -76,22 +78,28 @@ private:
     std::string getFormattedTime() const;
     std::string getFormattedProcessData() const;
     using sinks_t = std::vector<std::shared_ptr<LoggerSinkInterface>>;
-    // The sinks and the features are replaced as a whole (copy on write), so that logging does not hold a lock while it writes. Copying the pointer is done under
-    // snapshotLock_ (not with std::atomic<std::shared_ptr>, which has an internal lock that a forked child could inherit locked); the lock is also held across fork.
-    std::shared_ptr<const sinks_t> sinks_;
-    std::mutex attachSinkMutex_;
     using features_t = std::unordered_map<opentelemetry::php::LogFeature, LogLevel>;
-    // config updates can come from any thread while other threads are logging (ZTS)
-    std::shared_ptr<const features_t> features_;
-    mutable SpinLock snapshotLock_; // protects sinks_ and features_ pointers
 
-    std::shared_ptr<const sinks_t> loadSinks() const {
-        std::lock_guard<SpinLock> lock(snapshotLock_);
-        return sinks_;
-    }
-    std::shared_ptr<const features_t> loadFeatures() const {
-        std::lock_guard<SpinLock> lock(snapshotLock_);
-        return features_;
-    }
+    // The sinks and the features are immutable snapshots that are replaced as a whole. The previous ones are not freed (retained_), so readers need no lock and no reference count,
+    // and std::atomic<std::shared_ptr>, whose internal lock a forked child could inherit locked, is not used. They change rarely (a new sink, a configuration update).
+    std::atomic<const sinks_t *> sinks_{nullptr};
+    std::atomic<const features_t *> features_{nullptr};
+    std::mutex updateMutex_; // serializes the updates, also held across fork
+    std::vector<std::shared_ptr<const void>> retained_;
+
+    // Writers to the sinks run without a lock. A fork waits until the writes in progress are finished (a child must not inherit a lock held inside a sink, e.g. by syslog())
+    // and holds the new ones back until it is done. A counter and a flag, not a mutex: nothing that a forked child could inherit locked.
+    mutable std::atomic<int> writesInProgress_{0};
+    mutable std::atomic<bool> forkInProgress_{false};
+    void beginWrite() const;
+    struct WriteScope {
+        explicit WriteScope(Logger const &logger) : logger_(logger) {
+            logger_.beginWrite();
+        }
+        ~WriteScope() {
+            logger_.writesInProgress_.fetch_sub(1, std::memory_order_release);
+        }
+        Logger const &logger_;
+    };
 };
 }

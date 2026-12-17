@@ -66,6 +66,48 @@ TEST(LoggerForkTest, FileSinkWaitsBetweenPreforkAndPostfork) {
     std::remove(path);
 }
 
+namespace {
+class BlockingSink : public LoggerSinkInterface {
+public:
+    LogLevel getLevel() const override {
+        return LogLevel::logLevel_info;
+    }
+    void setLevel(LogLevel) override {
+    }
+    void writeLog(std::string const &, std::string_view, std::string_view, std::string_view, std::string_view) const override {
+        entered = true;
+        while (!release) {
+            std::this_thread::yield();
+        }
+    }
+    mutable std::atomic<bool> entered{false};
+    std::atomic<bool> release{false};
+};
+} // namespace
+
+TEST(LoggerForkTest, PreforkWaitsForWritesInProgress) {
+    auto sink = std::make_shared<BlockingSink>();
+    Logger log{{sink}};
+    std::thread writer([&] { log.printf(LogLevel::logLevel_info, "a write in progress"); });
+    while (!sink->entered) {
+        std::this_thread::yield();
+    }
+
+    std::atomic<bool> preforked = false;
+    std::thread forker([&] {
+        log.prefork();
+        preforked = true;
+        log.postfork(false);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_FALSE(preforked);
+
+    sink->release = true;
+    writer.join();
+    forker.join();
+    EXPECT_TRUE(preforked);
+}
+
 TEST(LoggerForkTest, PreforkAndPostforkCallSinks) {
     auto sink = std::make_shared<::testing::StrictMock<LoggerSinkMock>>();
     EXPECT_CALL(*sink, lockForFork).Times(1);
