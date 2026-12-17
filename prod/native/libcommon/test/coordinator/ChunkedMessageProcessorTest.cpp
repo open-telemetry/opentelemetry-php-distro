@@ -238,6 +238,7 @@ TEST(ChunkedMessageProcessorThreadsTest, MultiChunkMessagesFromManyThreadsArrive
     sendersDone = true;
     receiver.join();
 
+    EXPECT_GT(sentOk.load(), 0u) << "no payload was sent successfully";
     EXPECT_EQ(exceptions.load(), 0u) << "sendFailed: " << sendFailed.load();
     EXPECT_EQ(badPayload.load(), 0u);
     EXPECT_EQ(received.load(), sentOk.load()) << "sendFailed: " << sendFailed.load();
