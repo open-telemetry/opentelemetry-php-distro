@@ -2,6 +2,7 @@
 
 #ifndef _WINDOWS
 #include <pthread.h>
+#include <mutex>
 #include <errno.h>
 
 #include "os/OsUtils.h"
@@ -29,11 +30,11 @@ static void beforeFork() {
     }
     auto globals = OTEL_G(globals);
     ELOGF_NF_DEBUG(globals->logger_, "Before process fork (i.e., in parent context); its parent (i.e., grandparent) PID: %d", static_cast<int>(opentelemetry::osutils::getParentProcessId()));
-    if (globals->processForkableRegistry_) {
-        globals->processForkableRegistry_->preFork();
-    }
     if (globals->forkableRegistry_) {
         globals->forkableRegistry_->preFork();
+    }
+    if (globals->processForkableRegistry_) {
+        globals->processForkableRegistry_->preFork();
     }
 }
 
@@ -42,10 +43,10 @@ static void afterForkInParent() {
         return;
     }
     auto globals = OTEL_G(globals);
-    ELOGF_NF_DEBUG(globals->logger_, "After process fork (in parent context)");
     if (globals->processForkableRegistry_) {
         globals->processForkableRegistry_->postFork(false);
     }
+    ELOGF_NF_DEBUG(globals->logger_, "After process fork (in parent context)");
     if (globals->forkableRegistry_) {
         globals->forkableRegistry_->postFork(false);
     }
@@ -56,22 +57,26 @@ static void afterForkInChild() {
         return;
     }
     auto globals = OTEL_G(globals);
-    ELOGF_NF_DEBUG(globals->logger_, "After process fork (in child context); parent PID: %d", static_cast<int>(opentelemetry::osutils::getParentProcessId()));
     if (globals->processForkableRegistry_) {
         globals->processForkableRegistry_->postFork(true);
     }
+    ELOGF_NF_DEBUG(globals->logger_, "After process fork (in child context); parent PID: %d", static_cast<int>(opentelemetry::osutils::getParentProcessId()));
     if (globals->forkableRegistry_) {
         globals->forkableRegistry_->postFork(true);
     }
 }
 
 void registerCallbacksToHandleFork() {
-    int retVal = pthread_atfork(beforeFork, afterForkInParent, afterForkInChild);
-    if (retVal == 0) {
-        ELOGF_NF_DEBUG(OTEL_GL(logger_), "Registered callbacks to log process fork");
-    } else {
-        ELOGF_NF_WARNING(OTEL_GL(logger_), "Failed to register callbacks to log process fork; return value: %d", retVal);
-    }
+    // pthread_atfork callbacks cannot be removed and MINIT can run again in the same process (Apache graceful restart)
+    static std::once_flag registered;
+    std::call_once(registered, [] {
+        int retVal = pthread_atfork(beforeFork, afterForkInParent, afterForkInChild);
+        if (retVal == 0) {
+            ELOGF_NF_DEBUG(OTEL_GL(logger_), "Registered callbacks to log process fork");
+        } else {
+            ELOGF_NF_WARNING(OTEL_GL(logger_), "Failed to register callbacks to log process fork; return value: %d", retVal);
+        }
+    });
 }
 
 #else

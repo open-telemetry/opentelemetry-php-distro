@@ -70,7 +70,8 @@ std::shared_ptr<ProcessState> ProcessState::ensure() {
     auto logSinkSysLog = std::make_shared<LoggerSinkSysLog>();
     auto logSinkFile = std::make_shared<LoggerSinkFile>();
 
-    state->logger_ = std::make_shared<Logger>(std::vector<std::shared_ptr<LoggerSinkInterface>>{logSinkStdErr, logSinkSysLog, logSinkFile});
+    auto logger = std::make_shared<Logger>(std::vector<std::shared_ptr<LoggerSinkInterface>>{logSinkStdErr, logSinkSysLog, logSinkFile});
+    state->logger_ = logger;
 
     state->loggerConfigUpdateFunc_ = [logger = state->logger_, stderrsink = logSinkStdErr, syslogsink = logSinkSysLog, filesink = logSinkFile](ConfigurationSnapshot const &cfg) {
         stderrsink->setLevel(cfg.log_level_stderr);
@@ -114,6 +115,7 @@ std::shared_ptr<ProcessState> ProcessState::ensure() {
     state->workerRegistrar_ = std::make_shared<coordinator::WorkerRegistrar>(state->logger_, sendPayload);
     state->forkableRegistry_ = std::make_shared<ForkableRegistry>();
     state->forkableRegistry_->registerForkable(state->workerRegistrar_);
+    state->forkableRegistry_->registerForkable(logger);
 
     processState = std::move(state);
     return processState;

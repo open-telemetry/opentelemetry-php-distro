@@ -102,6 +102,8 @@ if [ "${CRASHES}" -gt 0 ]; then
 fi
 
 if [ "${FAILED}" -ne 0 ]; then
+    echo "--- last 20 lines of the ab output:"
+    tail -n 20 /tmp/ab.out | cut -c1-240
     echo "--- last 40 lines of the Apache error log:"
     tail -n 40 "${APACHE_LOG}" | cut -c1-240
 fi

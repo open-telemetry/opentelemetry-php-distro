@@ -36,31 +36,49 @@ public:
     ForkableRegistry &operator=(ForkableRegistry &&) = delete;
 
     void registerForkable(std::shared_ptr<ForkableInterface> forkable) {
-        forkables_.emplace_back(std::move(forkable));
+        if (forkable && forkable->forkOrder() == ForkOrder::Outermost) {
+            outermostForkables_.emplace_back(std::move(forkable));
+        } else {
+            forkables_.emplace_back(std::move(forkable));
+        }
     }
 
     void preFork() {
-        for (const auto &forkable : forkables_) {
+        preFork(forkables_);
+        preFork(outermostForkables_);
+    }
+
+    void postFork(bool isChild) {
+        postFork(outermostForkables_, isChild);
+        postFork(forkables_, isChild);
+    }
+
+    void clear() {
+        forkables_.clear();
+        outermostForkables_.clear();
+    }
+
+private:
+    using forkables_t = std::vector<std::shared_ptr<ForkableInterface>>;
+
+    static void preFork(forkables_t const &forkables) {
+        for (const auto &forkable : forkables) {
             if (forkable) {
                 forkable->prefork();
             }
         }
     }
 
-    void postFork(bool isChild) {
-        for (const auto &forkable : forkables_) {
+    static void postFork(forkables_t const &forkables, bool isChild) {
+        for (const auto &forkable : forkables) {
             if (forkable) {
                 forkable->postfork(isChild);
             }
         }
     }
 
-    void clear() {
-        forkables_.clear();
-    }
-
-private:
-    std::vector<std::shared_ptr<ForkableInterface>> forkables_;
+    forkables_t forkables_;
+    forkables_t outermostForkables_;
 };
 
 }

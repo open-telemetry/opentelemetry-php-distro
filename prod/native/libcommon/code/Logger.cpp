@@ -53,6 +53,20 @@ bool Logger::doesMeetsLevelCondition(LogLevel level) const {
     return level <= maxLevel;
 }
 
+void Logger::prefork() {
+    spinLock_.lock();
+    for (auto const &sink : sinks_) {
+        sink->lockForFork();
+    }
+}
+
+void Logger::postfork([[maybe_unused]] bool child) {
+    for (auto it = sinks_.rbegin(); it != sinks_.rend(); ++it) {
+        (*it)->unlockAfterFork();
+    }
+    spinLock_.unlock();
+}
+
 void Logger::attachSink(std::shared_ptr<LoggerSinkInterface> sink) {
     std::lock_guard<SpinLock> lock(spinLock_);
     sinks_.emplace_back(std::move(sink));
@@ -198,6 +212,14 @@ void LoggerSinkFile::writeLog(std::string const &formattedOutput, std::string_vi
         return;
     }
     [[maybe_unused]] auto rv = ::write(fd_, formattedOutput.c_str(), formattedOutput.length());
+}
+
+void LoggerSinkFile::lockForFork() {
+    spinLock_.lock();
+}
+
+void LoggerSinkFile::unlockAfterFork() {
+    spinLock_.unlock();
 }
 
 //TODO note, in case of fork each worker can have different fd (and different log name) opened. Consided shm sync.

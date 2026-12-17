@@ -1,7 +1,10 @@
 
 #include "Logger.h"
 
+#include <atomic>
+#include <chrono>
 #include <string_view>
+#include <thread>
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
 
@@ -14,6 +17,8 @@ public:
     MOCK_METHOD(LogLevel, getLevel, (), (const, override));
     MOCK_METHOD(void, setLevel, (LogLevel), (override));
     MOCK_METHOD(void, writeLog, (std::string const &formattedOutput, std::string_view message, std::string_view time, std::string_view level, std::string_view process), (const, override));
+    MOCK_METHOD(void, lockForFork, (), (override));
+    MOCK_METHOD(void, unlockAfterFork, (), (override));
 };
 
 
@@ -30,6 +35,30 @@ TEST_F(LoggerTest, test) {
     EXPECT_CALL(*sink_, writeLog(::testing::_, ::testing::_, ::testing::_, "[INFO    ]"s, ::testing::_)).Times(1);
 
     log_.printf(LogLevel::logLevel_info, "very basic log %d", 1234);
+}
+
+TEST_F(LoggerTest, LoggingWaitsBetweenPreforkAndPostfork) {
+    EXPECT_CALL(*sink_, lockForFork).Times(1);
+    EXPECT_CALL(*sink_, unlockAfterFork).Times(1);
+    EXPECT_CALL(*sink_, getLevel).WillRepeatedly(::testing::Return(LogLevel::logLevel_info));
+    EXPECT_CALL(*sink_, writeLog(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_)).Times(1);
+
+    std::atomic<bool> logged = false;
+    log_.prefork();
+    std::thread other([&] {
+        log_.printf(LogLevel::logLevel_info, "from another thread");
+        logged = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_FALSE(logged);
+
+    log_.postfork(false);
+    other.join();
+    EXPECT_TRUE(logged);
+}
+
+TEST_F(LoggerTest, LoggerIsTheOutermostForkable) {
+    EXPECT_EQ(log_.forkOrder(), ForkOrder::Outermost);
 }
 
 TEST_F(LoggerTest, LogLevelConditionNotMeet) {

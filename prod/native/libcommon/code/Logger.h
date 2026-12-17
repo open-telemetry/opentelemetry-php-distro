@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ForkableInterface.h"
 #include "LoggerInterface.h"
 #include "LoggerSinkInterface.h"
 #include "LogFeature.h"
@@ -19,6 +20,8 @@ public:
     void setLevel(LogLevel) override;
     void writeLog(std::string const &formattedOutput, std::string_view message, std::string_view time, std::string_view level, std::string_view process) const override;
     bool reopen(std::string fileName);
+    void lockForFork() override;
+    void unlockAfterFork() override;
 
 private:
     std::atomic<LogLevel> level_ = LogLevel::logLevel_off;
@@ -45,7 +48,7 @@ private:
     std::atomic<LogLevel> level_ = LogLevel::logLevel_warning;
 };
 
-class Logger : public LoggerInterface {
+class Logger : public LoggerInterface, public ForkableInterface {
 public:
     Logger(std::vector<std::shared_ptr<LoggerSinkInterface>> sinks) : sinks_(std::move(sinks)) {
     }
@@ -61,6 +64,12 @@ public:
     LogLevel getMaxLogLevel() const override;
 
     void setLogFeatures(std::unordered_map<opentelemetry::php::LogFeature, LogLevel> features) override;
+
+    void prefork() final;
+    void postfork(bool child) final;
+    ForkOrder forkOrder() const final {
+        return ForkOrder::Outermost;
+    }
 
 private:
     std::string getFormattedTime() const;
