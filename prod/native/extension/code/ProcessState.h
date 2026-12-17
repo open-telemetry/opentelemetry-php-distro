@@ -38,8 +38,8 @@ public:
     static void setSdkEnvironment();
 
     // The logger as a forkable, available without a thread context (fork handlers can run on a thread that is not a PHP thread). Takes no lock, so it is safe to call
-    // from a fork handler while ensure() is running. Null before the first ensure().
-    static std::shared_ptr<ForkableInterface> loggerForkable();
+    // from a fork handler while ensure() is running. Null before the first ensure(). The logger is never destroyed.
+    static ForkableInterface *loggerForkable();
 
     std::shared_ptr<LoggerInterface> logger_;
     std::function<void(ConfigurationSnapshot const &)> loggerConfigUpdateFunc_;

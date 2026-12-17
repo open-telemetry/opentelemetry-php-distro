@@ -26,7 +26,7 @@ static bool hasThreadGlobals() {
 #endif
 
 // The logger is locked even when fork() is called by a thread that has no PHP thread globals; remembered per thread to unlock the same instance
-static thread_local std::shared_ptr<ForkableInterface> loggerLockedByThisThread;
+static thread_local ForkableInterface *loggerLockedByThisThread = nullptr;
 
 static void beforeFork() {
     if (!hasThreadGlobals()) {
@@ -50,7 +50,7 @@ static void afterForkInParent() {
     if (!hasThreadGlobals()) {
         if (loggerLockedByThisThread) {
             loggerLockedByThisThread->postfork(false);
-            loggerLockedByThisThread.reset();
+            loggerLockedByThisThread = nullptr;
         }
         return;
     }
@@ -68,7 +68,7 @@ static void afterForkInChild() {
     if (!hasThreadGlobals()) {
         if (loggerLockedByThisThread) {
             loggerLockedByThisThread->postfork(true);
-            loggerLockedByThisThread.reset();
+            loggerLockedByThisThread = nullptr;
         }
         return;
     }
