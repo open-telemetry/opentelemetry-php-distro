@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -27,7 +28,7 @@ private:
     std::atomic<LogLevel> level_ = LogLevel::logLevel_off;
     int fd_ = -1;
     std::string openedFilePath_;
-    mutable SpinLock spinLock_; // protects fd_ and openedFilePath_: reopen() can run on a thread other than the one writing (ZTS)
+    mutable std::mutex mutex_; // protects fd_ and openedFilePath_: reopen() can run on a thread other than the one writing (ZTS)
 };
 
 class LoggerSinkStdErr : public LoggerSinkInterface {
@@ -50,7 +51,7 @@ private:
 
 class Logger : public LoggerInterface, public ForkableInterface {
 public:
-    Logger(std::vector<std::shared_ptr<LoggerSinkInterface>> sinks) : sinks_(std::move(sinks)) {
+    Logger(std::vector<std::shared_ptr<LoggerSinkInterface>> sinks) : sinks_(std::make_shared<const sinks_t>(std::move(sinks))) {
     }
 
     void printf(LogLevel level, const char *format, ...) const override;
@@ -74,9 +75,11 @@ public:
 private:
     std::string getFormattedTime() const;
     std::string getFormattedProcessData() const;
-    std::vector<std::shared_ptr<LoggerSinkInterface>> sinks_;
+    using sinks_t = std::vector<std::shared_ptr<LoggerSinkInterface>>;
+    // replaced as a whole (copy on write) by attachSink(), so that logging does not need a lock around the sinks
+    std::atomic<std::shared_ptr<const sinks_t>> sinks_;
+    std::mutex attachSinkMutex_;
     // replaced as a whole (copy on write): config updates can come from any thread while other threads are logging (ZTS)
     std::atomic<std::shared_ptr<const std::unordered_map<opentelemetry::php::LogFeature, LogLevel>>> features_;
-    mutable SpinLock spinLock_;
 };
 }

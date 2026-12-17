@@ -3,6 +3,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <unistd.h>
+#include <vector>
 #include <string_view>
 #include <thread>
 #include <gtest/gtest.h>
@@ -37,24 +41,64 @@ TEST_F(LoggerTest, test) {
     log_.printf(LogLevel::logLevel_info, "very basic log %d", 1234);
 }
 
-TEST_F(LoggerTest, LoggingWaitsBetweenPreforkAndPostfork) {
-    EXPECT_CALL(*sink_, lockForFork).Times(1);
-    EXPECT_CALL(*sink_, unlockAfterFork).Times(1);
-    EXPECT_CALL(*sink_, getLevel).WillRepeatedly(::testing::Return(LogLevel::logLevel_info));
-    EXPECT_CALL(*sink_, writeLog(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_)).Times(1);
+TEST(LoggerForkTest, FileSinkWaitsBetweenPreforkAndPostfork) {
+    auto fileSink = std::make_shared<LoggerSinkFile>();
+    fileSink->setLevel(LogLevel::logLevel_info);
+    char path[] = "/tmp/otel_logger_test_XXXXXX";
+    int fd = mkstemp(path);
+    ASSERT_GE(fd, 0);
+    close(fd);
+    ASSERT_TRUE(fileSink->reopen(path));
+    Logger log{{fileSink}};
 
     std::atomic<bool> logged = false;
-    log_.prefork();
+    log.prefork();
     std::thread other([&] {
-        log_.printf(LogLevel::logLevel_info, "from another thread");
+        log.printf(LogLevel::logLevel_info, "from another thread");
         logged = true;
     });
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     EXPECT_FALSE(logged);
 
-    log_.postfork(false);
+    log.postfork(false);
     other.join();
     EXPECT_TRUE(logged);
+    std::remove(path);
+}
+
+TEST(LoggerForkTest, PreforkAndPostforkCallSinks) {
+    auto sink = std::make_shared<::testing::StrictMock<LoggerSinkMock>>();
+    EXPECT_CALL(*sink, lockForFork).Times(1);
+    EXPECT_CALL(*sink, unlockAfterFork).Times(1);
+    Logger log{{sink}};
+    log.prefork();
+    log.postfork(false);
+}
+
+TEST(LoggerConcurrencyTest, AttachSinkWhileOtherThreadsLog) {
+    auto first = std::make_shared<::testing::NiceMock<LoggerSinkMock>>();
+    ON_CALL(*first, getLevel).WillByDefault(::testing::Return(LogLevel::logLevel_info));
+    Logger log{{first}};
+
+    std::atomic<bool> stop = false;
+    std::vector<std::thread> loggers;
+    for (int i = 0; i < 4; ++i) {
+        loggers.emplace_back([&] {
+            while (!stop) {
+                log.printf(LogLevel::logLevel_info, "message");
+                (void)log.doesMeetsLevelCondition(LogLevel::logLevel_debug);
+            }
+        });
+    }
+    for (int i = 0; i < 50; ++i) {
+        auto sink = std::make_shared<::testing::NiceMock<LoggerSinkMock>>();
+        ON_CALL(*sink, getLevel).WillByDefault(::testing::Return(LogLevel::logLevel_off));
+        log.attachSink(sink);
+    }
+    stop = true;
+    for (auto &t : loggers) {
+        t.join();
+    }
 }
 
 TEST_F(LoggerTest, LoggerIsTheOutermostForkable) {

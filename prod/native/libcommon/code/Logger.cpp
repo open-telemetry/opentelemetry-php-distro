@@ -39,7 +39,8 @@ bool Logger::doesFeatureMeetsLevelCondition(LogLevel level, LogFeature feature) 
 
 LogLevel Logger::getMaxLogLevel() const {
     auto maxLevel = LogLevel::logLevel_off;
-    for (auto const &sink : sinks_) {
+    auto const sinks = sinks_.load(std::memory_order_acquire);
+    for (auto const &sink : *sinks) {
         maxLevel = std::max(sink->getLevel(), maxLevel);
     }
     return maxLevel;
@@ -47,29 +48,34 @@ LogLevel Logger::getMaxLogLevel() const {
 
 bool Logger::doesMeetsLevelCondition(LogLevel level) const {
     auto maxLevel = LogLevel::logLevel_off;
-    for (auto const &sink : sinks_) {
+    auto const sinks = sinks_.load(std::memory_order_acquire);
+    for (auto const &sink : *sinks) {
         maxLevel = std::max(sink->getLevel(), maxLevel);
     }
     return level <= maxLevel;
 }
 
 void Logger::prefork() {
-    spinLock_.lock();
-    for (auto const &sink : sinks_) {
+    attachSinkMutex_.lock();
+    auto const sinks = sinks_.load(std::memory_order_acquire);
+    for (auto const &sink : *sinks) {
         sink->lockForFork();
     }
 }
 
 void Logger::postfork([[maybe_unused]] bool child) {
-    for (auto it = sinks_.rbegin(); it != sinks_.rend(); ++it) {
+    auto const sinks = sinks_.load(std::memory_order_acquire);
+    for (auto it = sinks->rbegin(); it != sinks->rend(); ++it) {
         (*it)->unlockAfterFork();
     }
-    spinLock_.unlock();
+    attachSinkMutex_.unlock();
 }
 
 void Logger::attachSink(std::shared_ptr<LoggerSinkInterface> sink) {
-    std::lock_guard<SpinLock> lock(spinLock_);
-    sinks_.emplace_back(std::move(sink));
+    std::lock_guard<std::mutex> lock(attachSinkMutex_);
+    auto sinks = std::make_shared<sinks_t>(*sinks_.load(std::memory_order_acquire));
+    sinks->emplace_back(std::move(sink));
+    sinks_.store(std::move(sinks), std::memory_order_release);
 }
 
 void Logger::printf(LogLevel level, const char *format, ...) const {
@@ -102,8 +108,8 @@ void Logger::printf(LogLevel level, const char *format, ...) const {
     auto processSv = outputSv.substr(indexOfProcessData, indexOfLogLevel - indexOfProcessData);
     auto levelSv = outputSv.substr(indexOfLogLevel + 1, indexOfMessage - indexOfLogLevel - 2);
 
-    std::lock_guard<SpinLock> lock(spinLock_);
-    for (auto const &sink : sinks_) {
+    auto const sinks = sinks_.load(std::memory_order_acquire);
+    for (auto const &sink : *sinks) {
         if (sink->getLevel() < level) {
             continue;
         }
@@ -136,8 +142,8 @@ void Logger::log(LogLevel level, const std::string &message) const {
     auto processSv = outputSv.substr(indexOfProcessData, indexOfLogLevel - indexOfProcessData);
     auto levelSv = outputSv.substr(indexOfLogLevel + 1, indexOfMessage - indexOfLogLevel - 2);
 
-    std::lock_guard<SpinLock> lock(spinLock_);
-    for (auto const &sink : sinks_) {
+    auto const sinks = sinks_.load(std::memory_order_acquire);
+    for (auto const &sink : *sinks) {
         if (sink->getLevel() < level) {
             continue;
         }
@@ -207,7 +213,7 @@ void LoggerSinkFile::setLevel(LogLevel level) {
 
 
 void LoggerSinkFile::writeLog(std::string const &formattedOutput, std::string_view message, std::string_view time, std::string_view level, std::string_view process) const {
-    std::lock_guard<SpinLock> lock(spinLock_);
+    std::lock_guard<std::mutex> lock(mutex_);
     if (fd_ < 0) {
         return;
     }
@@ -215,16 +221,16 @@ void LoggerSinkFile::writeLog(std::string const &formattedOutput, std::string_vi
 }
 
 void LoggerSinkFile::lockForFork() {
-    spinLock_.lock();
+    mutex_.lock();
 }
 
 void LoggerSinkFile::unlockAfterFork() {
-    spinLock_.unlock();
+    mutex_.unlock();
 }
 
 //TODO note, in case of fork each worker can have different fd (and different log name) opened. Consided shm sync.
 bool LoggerSinkFile::reopen(std::string fileName) {
-    std::lock_guard<SpinLock> lock(spinLock_);
+    std::lock_guard<std::mutex> lock(mutex_);
 
     if (openedFilePath_ == fileName) {
         return true;
