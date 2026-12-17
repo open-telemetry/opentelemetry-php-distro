@@ -85,7 +85,7 @@ To change settings, add another ini file that sorts after `98-opentelemetry-dist
 ### Image requirements
 
 - glibc images need glibc 2.28 or later, the same as the `deb` and `rpm` packages. `ldd --version` shows the version.
-- Both non-thread-safe (NTS) and thread-safe (ZTS) PHP builds are supported. The official `-zts` images are ZTS builds. See [Thread-safe (ZTS) PHP](../reference/supported-technologies.md#thread-safe-zts-php).
+- Both non-thread-safe (NTS) and thread-safe (ZTS) PHP builds are supported. See [Thread-safe (ZTS) PHP](../reference/supported-technologies.md#thread-safe-zts-php).
 
 ### Verify the image signature
 
