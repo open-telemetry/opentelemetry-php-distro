@@ -29,7 +29,7 @@ public:
     void restoreOriginalHooks() {
         {
             std::lock_guard<std::mutex> lock(inferredSpansHooksMutex_);
-            inferredSpansHooksInstalled_ = false;
+            inferredSpansHooksInstalled_.store(false, std::memory_order_release);
         }
         zend_execute_internal = original_execute_internal_.load(std::memory_order_acquire);
         zend_interrupt_function = original_zend_interrupt_function_.load(std::memory_order_acquire);
@@ -61,7 +61,7 @@ private:
     std::atomic<zend_interrupt_function_t> original_zend_interrupt_function_{nullptr};
     std::atomic<zend_compile_file_t> original_zend_compile_file_{nullptr};
     std::mutex inferredSpansHooksMutex_;
-    bool inferredSpansHooksInstalled_ = false; // installed once per module initialization, by whichever thread comes first; cleared when the original hooks are restored
+    std::atomic<bool> inferredSpansHooksInstalled_ = false; // read without the mutex: this is checked in every request // installed once per module initialization, by whichever thread comes first; cleared when the original hooks are restored
 };
 
 } // namespace opentelemetry::php

@@ -147,15 +147,19 @@ static zend_op_array *otel_compile_file(zend_file_handle *file_handle, int type)
 }
 
 void Hooking::enableInferredSpansHooks() {
+    if (inferredSpansHooksInstalled_.load(std::memory_order_acquire)) {
+        return;
+    }
+
     std::lock_guard<std::mutex> lock(inferredSpansHooksMutex_);
-    if (!inferredSpansHooksInstalled_) {
-        inferredSpansHooksInstalled_ = true;
+    if (!inferredSpansHooksInstalled_.load(std::memory_order_relaxed)) {
         ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "Hooked into zend_execute_internal and zend_interrupt_function");
         // plain pointers read by the engine in all threads: store them atomically at least, so that a reader never sees a torn value
         auto *const executeInternalHook = &otel_execute_internal;
         auto *const interruptFunctionHook = &otel_interrupt_function;
         __atomic_store(&zend_execute_internal, &executeInternalHook, __ATOMIC_RELEASE);
         __atomic_store(&zend_interrupt_function, &interruptFunctionHook, __ATOMIC_RELEASE);
+        inferredSpansHooksInstalled_.store(true, std::memory_order_release);
     }
 }
 

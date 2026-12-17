@@ -140,17 +140,20 @@ void ProcessState::setSdkEnvironment() {
     // after MINIT, so this is also called from RINIT. The variable is written only when it is missing, so a process that inherited it (Apache children)
     // does not call setenv while its other threads may already be reading the environment.
     static std::mutex mutex;
-    static pid_t pidOfLastCheck = 0;
-    std::lock_guard<std::mutex> lock(mutex);
+    static std::atomic<pid_t> pidOfLastCheck{0}; // read without the mutex: this is called in every request
     const pid_t currentPid = ::getpid();
-    if (pidOfLastCheck == currentPid) {
+    if (pidOfLastCheck.load(std::memory_order_acquire) == currentPid) {
         return;
     }
-    pidOfLastCheck = currentPid;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (pidOfLastCheck.load(std::memory_order_relaxed) == currentPid) {
+        return;
+    }
     const char *current = ::getenv("OTEL_PHP_AUTOLOAD_ENABLED");
     if (current == nullptr || std::string_view(current) != "true") {
         ::setenv("OTEL_PHP_AUTOLOAD_ENABLED", "true", 1);
     }
+    pidOfLastCheck.store(currentPid, std::memory_order_release);
 }
 
 void ProcessState::processShutdown() {
