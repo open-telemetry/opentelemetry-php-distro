@@ -37,7 +37,7 @@ BUILD_DIR="${PWD}/prod/native/_build/${BUILD_ARCHITECTURE}-release"
 PHP_CODE_DIR="${PWD}/_BUILT/php_code_for_packages"
 TEST_DIR="${PWD}/tools/test/fpm"
 
-for _required in "${BUILD_DIR}/loader/code/opentelemetry_php_distro_loader.so" "${BUILD_DIR}/extension/code/opentelemetry_php_distro_${PHP_VERSION_NO_DOT}.so" "${PHP_CODE_DIR}/bootstrap_php_part.php"; do
+for _required in "${BUILD_DIR}/loader/code/opentelemetry_php_distro_loader.so" "${BUILD_DIR}/extension/code/opentelemetry_php_distro_${PHP_VERSION_NO_DOT}.so" "${BUILD_DIR}/extension/code/opentelemetry_php_distro_${PHP_VERSION_NO_DOT}_zts.so" "${PHP_CODE_DIR}/bootstrap_php_part.php"; do
     if [[ ! -e "${_required}" ]]; then
         echo "Missing ${_required} - build the native part and the php code first"
         exit 1
@@ -46,7 +46,7 @@ done
 
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "${STAGE_DIR}"' EXIT
-cp "${BUILD_DIR}/loader/code/opentelemetry_php_distro_loader.so" "${BUILD_DIR}/extension/code/opentelemetry_php_distro_${PHP_VERSION_NO_DOT}.so" "${STAGE_DIR}/"
+cp "${BUILD_DIR}/loader/code/opentelemetry_php_distro_loader.so" "${BUILD_DIR}/extension/code/opentelemetry_php_distro_${PHP_VERSION_NO_DOT}.so" "${BUILD_DIR}/extension/code/opentelemetry_php_distro_${PHP_VERSION_NO_DOT}_zts.so" "${STAGE_DIR}/" # the loader picks the library that matches the thread safety of the PHP image (the official 8.6 FPM image is ZTS)
 
 docker run --rm -e OTEL_PHP_BOOTSTRAP_PHP_PART_FILE=/code/bootstrap_php_part.php \
     -v "${STAGE_DIR}:/otel:ro" -v "${PHP_CODE_DIR}:/code:ro" -v "${TEST_DIR}:/test:ro" \

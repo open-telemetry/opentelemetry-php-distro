@@ -66,10 +66,13 @@ kill "${COLLECTOR_PID}" 2>/dev/null
 count() { grep -a -c -E "$1" "${APACHE_LOG}"; }
 FAILED_REQUESTS=$(grep -a 'Failed requests' /tmp/ab.out | awk '{print $3}')
 FAILED_REQUESTS=${FAILED_REQUESTS:-unknown}
+NON_2XX_RESPONSES=$(grep -a 'Non-2xx responses' /tmp/ab.out | awk '{print $3}')
+NON_2XX_RESPONSES=${NON_2XX_RESPONSES:-0} # ab does not print the line when all responses are 2xx; HTTP errors are not counted as failed requests
 COMPLETE_REQUESTS=$(grep -a 'Complete requests' /tmp/ab.out | awk '{print $3}')
 COMPLETE_REQUESTS=${COMPLETE_REQUESTS:-0}
 THREAD_STARTUPS=$(count 'threadStartup entered')
 GSHUTDOWNS=$(count 'GSHUTDOWN called')
+PHP_FATALS=$(grep -a -c -E 'PHP (Fatal|Parse) error' "${APACHE_LOG}")
 CRASHES=$(grep -a -c -i -E 'segmentation|exit signal|terminate called|assertion' "${APACHE_LOG}")
 # The native and PHP parts of local builds can come from different commits (the version mismatch warning is ignored below).
 # Dropped telemetry because the coordinator queue is full is a known overload effect, reported as a number but not a failure
@@ -79,11 +82,13 @@ REGISTERED_CHILDREN=$(grep -a 'sent worker registration message' "${APACHE_LOG}"
 REGISTRATIONS_AT_COORDINATOR=$(grep -a 'WorkerRegistry: registering worker' "${APACHE_LOG}" | sed -E 's/.*process id ([0-9]+) and.*/\1/' | sort -u | wc -l)
 COLLECTOR_REQUESTS=$(wc -l < /tmp/collector.log 2>/dev/null || echo 0)
 
-echo "ab complete: ${COMPLETE_REQUESTS}, failed: ${FAILED_REQUESTS}; threads started: ${THREAD_STARTUPS}, GSHUTDOWN: ${GSHUTDOWNS}; children registered as workers: ${REGISTERED_CHILDREN}, registrations seen by coordinator: ${REGISTRATIONS_AT_COORDINATOR}; collector requests: ${COLLECTOR_REQUESTS}; crash markers: ${CRASHES}; warnings/errors: ${PROBLEMS}; drop warnings: ${DROPS}"
+echo "ab complete: ${COMPLETE_REQUESTS}, failed: ${FAILED_REQUESTS}; threads started: ${THREAD_STARTUPS}, GSHUTDOWN: ${GSHUTDOWNS}; children registered as workers: ${REGISTERED_CHILDREN}, registrations seen by coordinator: ${REGISTRATIONS_AT_COORDINATOR}; collector requests: ${COLLECTOR_REQUESTS}; crash markers: ${CRASHES}; warnings/errors: ${PROBLEMS}; drop warnings: ${DROPS}; non-2xx responses: ${NON_2XX_RESPONSES}; PHP fatal errors: ${PHP_FATALS}"
 
 check "Apache runs with a threaded MPM" "$(apache2 -V | grep -q 'Server MPM: *event'; echo $?)"
 check "all requests completed (${COMPLETE_REQUESTS} of ${REQUESTS})" "$([ "${COMPLETE_REQUESTS}" = "${REQUESTS}" ]; echo $?)"
 check "no failed requests (${FAILED_REQUESTS})" "$([ "${FAILED_REQUESTS}" = "0" ]; echo $?)"
+check "all responses were 2xx (non-2xx: ${NON_2XX_RESPONSES})" "$([ "${NON_2XX_RESPONSES}" = "0" ]; echo $?)"
+check "no PHP fatal errors in the Apache error log (${PHP_FATALS})" "$([ "${PHP_FATALS}" -eq 0 ]; echo $?)"
 check "worker threads went through the extension lifecycle (threads started: ${THREAD_STARTUPS})" "$([ "${THREAD_STARTUPS}" -gt 1 ]; echo $?)"
 check "child processes registered themselves as workers, also after the graceful restart (${REGISTERED_CHILDREN} >= 3)" "$([ "${REGISTERED_CHILDREN}" -ge 3 ]; echo $?)"
 check "the coordinator process saw the worker registrations (${REGISTRATIONS_AT_COORDINATOR} >= ${REGISTERED_CHILDREN})" "$([ "${REGISTRATIONS_AT_COORDINATOR}" -gt 0 ] && [ "${REGISTRATIONS_AT_COORDINATOR}" -ge "${REGISTERED_CHILDREN}" ]; echo $?)"

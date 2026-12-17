@@ -66,6 +66,8 @@ std::string PhpBridge::getPhpInfo() const {
     std::string output;
     phpInfoTempBuffer = &output;
 
+    // Known limitation in ZTS: sapi_module is shared by all threads, so another thread that calls phpinfo() while this runs can get the text format instead of its own.
+    // The text format is needed here because web SAPIs produce HTML otherwise; this function is used only for diagnostics, once per worker group.
     auto orig_php_info_as_text = sapi_module.phpinfo_as_text;
     sapi_module.phpinfo_as_text = 1;
 

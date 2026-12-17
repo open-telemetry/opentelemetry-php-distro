@@ -48,9 +48,11 @@ void forkCoordinatorProcess(std::shared_ptr<LoggerInterface> logger, std::functi
 
         auto resourceDetector = std::make_shared<ResourceDetector>(std::move(phpBridge));
 
-        coordinator::CoordinatorProcess coordinatorProcess(parentProcessId, processId, logger, loggerConfigUpdateFunc, ::getVendorCustomizations ? ::getVendorCustomizations() : nullptr, optionValueProvider, std::move(shareDataQueue), coordinatorConfigProvider, std::move(resourceDetector));
-        coordinatorProcess.setSharedMemoryState(std::move(sharedMemory));
-        coordinatorProcess.start();
+        { // destroyed before std::exit() below, which does not run destructors of automatic objects (e.g. the flush of the HTTP transport)
+            coordinator::CoordinatorProcess coordinatorProcess(parentProcessId, processId, logger, loggerConfigUpdateFunc, ::getVendorCustomizations ? ::getVendorCustomizations() : nullptr, optionValueProvider, std::move(shareDataQueue), coordinatorConfigProvider, std::move(resourceDetector));
+            coordinatorProcess.setSharedMemoryState(std::move(sharedMemory));
+            coordinatorProcess.start();
+        }
         ELOG_DEBUG(logger, COORDINATOR, "CoordinatorProcess: collector process is going to finish");
         std::exit(0);
     } else {
