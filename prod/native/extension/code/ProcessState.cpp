@@ -33,6 +33,10 @@ namespace opentelemetry::php {
 namespace {
 
 std::mutex processStateMutex;
+std::mutex sdkEnvironmentMutex;
+// ensure() forks the coordinator while it holds processStateMutex, the fork handlers must not lock it again on that thread
+thread_local bool inEnsure = false;
+thread_local bool forkLockedProcessStateMutex = false;
 std::shared_ptr<ProcessState> processState;
 // Read by the fork handlers without processStateMutex (ensure() forks while holding it) and without an internal lock (std::atomic<std::shared_ptr> has one that a forked child could inherit locked).
 // The loggers are never destroyed, so the pointer stays valid; there is one per module initialization.
@@ -73,6 +77,10 @@ void forkCoordinatorProcess(std::shared_ptr<LoggerInterface> logger, std::functi
 
 std::shared_ptr<ProcessState> ProcessState::ensure() {
     std::lock_guard<std::mutex> lock(processStateMutex);
+    struct InEnsureScope {
+        InEnsureScope() { inEnsure = true; }
+        ~InEnsureScope() { inEnsure = false; }
+    } inEnsureScope;
     if (processState) {
         return processState;
     }
@@ -147,13 +155,12 @@ void ProcessState::setSdkEnvironment() {
     // Once per process. A forked worker is a new process that may have lost the variable: PHP-FPM clears the environment of its workers (clear_env)
     // after MINIT, so this is also called from RINIT. The variable is written only when it is missing, so a process that inherited it (Apache children)
     // does not call setenv while its other threads may already be reading the environment.
-    static std::mutex mutex;
     static std::atomic<pid_t> pidOfLastCheck{0}; // read without the mutex: this is called in every request
     const pid_t currentPid = ::getpid();
     if (pidOfLastCheck.load(std::memory_order_acquire) == currentPid) {
         return;
     }
-    std::lock_guard<std::mutex> lock(mutex);
+    std::lock_guard<std::mutex> lock(sdkEnvironmentMutex);
     if (pidOfLastCheck.load(std::memory_order_relaxed) == currentPid) {
         return;
     }
@@ -162,6 +169,22 @@ void ProcessState::setSdkEnvironment() {
         ::setenv("OTEL_PHP_AUTOLOAD_ENABLED", "true", 1);
     }
     pidOfLastCheck.store(currentPid, std::memory_order_release);
+}
+
+void ProcessState::lockForFork() {
+    if (!inEnsure) {
+        processStateMutex.lock();
+        forkLockedProcessStateMutex = true;
+    }
+    sdkEnvironmentMutex.lock();
+}
+
+void ProcessState::unlockAfterFork() {
+    sdkEnvironmentMutex.unlock();
+    if (forkLockedProcessStateMutex) {
+        forkLockedProcessStateMutex = false;
+        processStateMutex.unlock();
+    }
 }
 
 void ProcessState::processShutdown() {

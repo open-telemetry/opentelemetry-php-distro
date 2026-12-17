@@ -41,6 +41,11 @@ public:
     // from a fork handler while ensure() is running. Null before the first ensure(). The logger is never destroyed.
     static ForkableInterface *loggerForkable();
 
+    // Fork protocol for the mutexes of the process state: locked before fork() and unlocked after it, in the parent and in the child, so that a child does not inherit them locked
+    // by a thread that does not exist there. The thread that runs ensure() already holds processStateMutex when it forks the coordinator, so for that thread it is not locked again.
+    static void lockForFork();
+    static void unlockAfterFork();
+
     std::shared_ptr<LoggerInterface> logger_;
     std::function<void(ConfigurationSnapshot const &)> loggerConfigUpdateFunc_;
     std::shared_ptr<coordinator::CoordinatorSharedDataQueue> sharedDataQueue_;

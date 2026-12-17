@@ -48,6 +48,14 @@ public:
         return original_zend_compile_file_.load(std::memory_order_acquire);
     }
 
+    // Fork protocol, see ProcessState::lockForFork()
+    void lockForFork() {
+        inferredSpansHooksMutex_.lock();
+    }
+    void unlockAfterFork() {
+        inferredSpansHooksMutex_.unlock();
+    }
+
     void replaceHooks(bool enableInferredSpansHooks, bool enableDepenecyAutoloaderGuard);
     // Safe to call from any thread, any number of times (MINIT or RINIT, e.g. when inferred spans get enabled by remote config).
     void enableInferredSpansHooks();

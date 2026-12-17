@@ -9,6 +9,7 @@
 #include "LoggerInterface.h"
 #include "ModuleGlobals.h"
 #include "ForkableRegistry.h"
+#include "Hooking.h"
 #include "ProcessState.h"
 
 namespace opentelemetry::php {
@@ -28,7 +29,7 @@ static bool hasThreadGlobals() {
 // The logger is locked even when fork() is called by a thread that has no PHP thread globals; remembered per thread to unlock the same instance
 static thread_local ForkableInterface *loggerLockedByThisThread = nullptr;
 
-static void beforeFork() {
+static void beforeForkImpl() {
     if (!hasThreadGlobals()) {
         loggerLockedByThisThread = ProcessState::loggerForkable();
         if (loggerLockedByThisThread) {
@@ -46,7 +47,7 @@ static void beforeFork() {
     }
 }
 
-static void afterForkInParent() {
+static void afterForkInParentImpl() {
     if (!hasThreadGlobals()) {
         if (loggerLockedByThisThread) {
             loggerLockedByThisThread->postfork(false);
@@ -64,7 +65,7 @@ static void afterForkInParent() {
     }
 }
 
-static void afterForkInChild() {
+static void afterForkInChildImpl() {
     if (!hasThreadGlobals()) {
         if (loggerLockedByThisThread) {
             loggerLockedByThisThread->postfork(true);
@@ -80,6 +81,25 @@ static void afterForkInChild() {
     if (globals->forkableRegistry_) {
         globals->forkableRegistry_->postFork(true);
     }
+}
+
+// The mutexes of the process state are locked first and unlocked last: threads that hold them can log, so they must not wait for the logger lock that is taken later
+static void beforeFork() {
+    ProcessState::lockForFork();
+    Hooking::getInstance().lockForFork();
+    beforeForkImpl();
+}
+
+static void afterForkInParent() {
+    afterForkInParentImpl();
+    Hooking::getInstance().unlockAfterFork();
+    ProcessState::unlockAfterFork();
+}
+
+static void afterForkInChild() {
+    afterForkInChildImpl();
+    Hooking::getInstance().unlockAfterFork();
+    ProcessState::unlockAfterFork();
 }
 
 void registerCallbacksToHandleFork() {
