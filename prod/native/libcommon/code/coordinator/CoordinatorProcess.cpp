@@ -95,7 +95,12 @@ void CoordinatorProcess::coordinatorLoop() {
             const bool received = processor_.tryReceiveMessage(buffer, CoordinatorSharedDataQueue::maxMqPayloadSize);
             // the queue is drained before stopping, payloads sent by the last workers are not lost
             if (!received && stopRequested_.load()) {
-                working_ = false;
+                // a worker registered by a command drained in the meantime keeps the coordinator running
+                if (workerRegistry_->getWorkerCount() > 0) {
+                    stopRequested_ = false;
+                } else {
+                    working_ = false;
+                }
             }
         } catch (std::exception const &ex) {
             ELOG_WARNING(logger_, COORDINATOR, "CoordinatorProcess: exception in coordinator loop: '{}'", ex.what());
