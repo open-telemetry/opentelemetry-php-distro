@@ -1,9 +1,14 @@
 #include "CoordinatorTelemetrySignalsSender.h"
 
+#include <chrono>
+#include "coordinator/CoordinatorSharedDataQueue.h"
+
 #include <functional>
 #include <string>
 
 #include "coordinator/proto/CoordinatorCommands.pb.h"
+
+using namespace std::literals;
 
 namespace opentelemetry::php::coordinator {
 
@@ -61,7 +66,13 @@ void CoordinatorTelemetrySignalsSender::enqueue(uint64_t endpointHash, std::span
     }
 
     if (!sendPayload_(serializedCommand)) {
-        ELOG_WARNING(logger_, COORDINATOR, "CoordinatorTelemetrySignalsSender: Dropping payload. Endpoint hash: {}, payload size: {}", endpointHash, payload.size());
+        droppedPayloads_.fetch_add(1, std::memory_order_relaxed);
+        const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        auto lastReportMs = lastDropReportMs_.load(std::memory_order_relaxed);
+        if (nowMs - lastReportMs >= 1000 && lastDropReportMs_.compare_exchange_strong(lastReportMs, nowMs)) {
+            const std::string queued = queuedMessages_ ? std::to_string(queuedMessages_()) + " of " + std::to_string(CoordinatorSharedDataQueue::maxQueueSize) : "unknown"s;
+            ELOG_WARNING(logger_, COORDINATOR, "CoordinatorTelemetrySignalsSender: Dropping payload. {} payloads were dropped since the last report (the queue is full or sending failed). Messages in the queue: {}. Last one: endpoint hash: {}, payload size: {}", droppedPayloads_.exchange(0), queued, endpointHash, payload.size());
+        }
     }
 }
 

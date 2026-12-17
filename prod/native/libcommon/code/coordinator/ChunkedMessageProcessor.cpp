@@ -23,7 +23,8 @@ bool ChunkedMessageProcessor::sendPayload(const std::string &payload) {
         std::memcpy(chunk.payload.data(), payload.data() + chunk.payloadOffset, chunkSize);
 
         if (!sharedDataQueue_->enqueueMessage(&chunk, chunkSize + offsetof(CoordinatorPayload, payload), chunkSendTimeout)) {
-            ELOG_WARNING(logger_, COORDINATOR, "ChunkedMessageProcessor: failed to send chunked message. msgId: {}, offset: {}", msgId, chunk.payloadOffset);
+            // the caller reports the dropped payload (rate limited); this is the detail for diagnostics: which chunk of the message did not fit
+            ELOG_TRACE(logger_, COORDINATOR, "ChunkedMessageProcessor: failed to send chunked message. msgId: {}, offset: {}, totalSize: {}", msgId, chunk.payloadOffset, payload.size());
             return false;
         }
 

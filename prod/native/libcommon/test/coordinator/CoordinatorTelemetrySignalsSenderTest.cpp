@@ -1,0 +1,67 @@
+#include "coordinator/CoordinatorTelemetrySignalsSender.h"
+#include "Logger.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <thread>
+#include <vector>
+
+#include <gtest/gtest.h>
+#include <gmock/gmock.h>
+
+using namespace std::literals;
+
+namespace opentelemetry::php::coordinator {
+
+namespace {
+
+class CountingSink : public LoggerSinkInterface {
+public:
+    LogLevel getLevel() const override {
+        return LogLevel::logLevel_warning;
+    }
+    void setLevel(LogLevel) override {
+    }
+    void writeLog(std::string const &, std::string_view message, std::string_view, std::string_view, std::string_view) const override {
+        ++lines;
+        lastMessage = std::string(message);
+    }
+    mutable std::atomic<int> lines{0};
+    mutable std::string lastMessage;
+};
+
+} // namespace
+
+TEST(CoordinatorTelemetrySignalsSenderTest, DroppedPayloadsAreReportedOncePerSecond) {
+    auto sink = std::make_shared<CountingSink>();
+    auto logger = std::make_shared<Logger>(std::vector<std::shared_ptr<LoggerSinkInterface>>{sink});
+    CoordinatorTelemetrySignalsSender sender(logger, [](std::string const &) { return false; }, []() -> std::size_t { return 1000; });
+
+    std::vector<std::byte> data(10);
+    for (int i = 0; i < 1000; ++i) {
+        sender.enqueue(1, std::span<std::byte>(data));
+    }
+    EXPECT_EQ(sink->lines.load(), 1);
+    EXPECT_NE(sink->lastMessage.find("Dropping payload"), std::string::npos);
+
+    std::this_thread::sleep_for(1100ms);
+    sender.enqueue(1, std::span<std::byte>(data));
+    EXPECT_EQ(sink->lines.load(), 2);
+    EXPECT_NE(sink->lastMessage.find("1000 payloads were dropped"), std::string::npos);
+    EXPECT_NE(sink->lastMessage.find("Messages in the queue: 1000 of "), std::string::npos);
+}
+
+TEST(CoordinatorTelemetrySignalsSenderTest, NothingIsLoggedWhenPayloadsAreSent) {
+    auto sink = std::make_shared<CountingSink>();
+    auto logger = std::make_shared<Logger>(std::vector<std::shared_ptr<LoggerSinkInterface>>{sink});
+    CoordinatorTelemetrySignalsSender sender(logger, [](std::string const &) { return true; });
+
+    std::vector<std::byte> data(10);
+    for (int i = 0; i < 100; ++i) {
+        sender.enqueue(1, std::span<std::byte>(data));
+    }
+    EXPECT_EQ(sink->lines.load(), 0);
+}
+
+} // namespace opentelemetry::php::coordinator

@@ -4,6 +4,8 @@
 #include "LoggerInterface.h"
 #include "transport/HttpTransportAsyncInterface.h"
 
+#include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -14,8 +16,10 @@ class CoordinatorTelemetrySignalsSender : public transport::HttpTransportAsyncIn
 public:
     using sendPayload_t = std::function<bool(std::string const &payload)>;
 
-    CoordinatorTelemetrySignalsSender(std::shared_ptr<LoggerInterface> logger, sendPayload_t sendPayload)
-        : logger_(std::move(logger)), sendPayload_(std::move(sendPayload)) {
+    using queuedMessages_t = std::function<std::size_t()>;
+
+    CoordinatorTelemetrySignalsSender(std::shared_ptr<LoggerInterface> logger, sendPayload_t sendPayload, queuedMessages_t queuedMessages = {})
+        : logger_(std::move(logger)), sendPayload_(std::move(sendPayload)), queuedMessages_(std::move(queuedMessages)) {
     }
 
     ~CoordinatorTelemetrySignalsSender() = default;
@@ -28,5 +32,9 @@ public:
 private:
     std::shared_ptr<LoggerInterface> logger_;
     sendPayload_t sendPayload_;
+    queuedMessages_t queuedMessages_; // how many messages wait in the queue, to tell a full queue from other failures in the report
+    // dropped payloads are reported at most once per second, the queue is full during an overload and a log line per payload would add to it
+    std::atomic<std::uint64_t> droppedPayloads_{0};
+    std::atomic<std::int64_t> lastDropReportMs_{0};
 };
 }

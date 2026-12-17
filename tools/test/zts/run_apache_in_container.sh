@@ -73,13 +73,13 @@ GSHUTDOWNS=$(count 'GSHUTDOWN called')
 CRASHES=$(grep -a -c -i -E 'segmentation|exit signal|terminate called|assertion' "${APACHE_LOG}")
 # The native and PHP parts of local builds can come from different commits (the version mismatch warning is ignored below).
 # Dropped telemetry because the coordinator queue is full is a known overload effect, reported as a number but not a failure
-DROPS=$(count 'failed to send chunked message|Dropping payload|failed to send EstablishConnectionCommand')
-PROBLEMS=$(grep -a -E '\[WARNING \]|\[ERROR   \]|\[CRITICAL\]' "${APACHE_LOG}" | grep -a -v -c -E 'failed to send chunked message|Dropping payload|failed to send EstablishConnectionCommand|Native part and PHP part versions do NOT match')
+DROPS=$(count 'Dropping payload|failed to send EstablishConnectionCommand')
+PROBLEMS=$(grep -a -E '\[WARNING \]|\[ERROR   \]|\[CRITICAL\]' "${APACHE_LOG}" | grep -a -v -c -E 'Dropping payload|failed to send EstablishConnectionCommand|Native part and PHP part versions do NOT match')
 REGISTERED_CHILDREN=$(grep -a 'sent worker registration message' "${APACHE_LOG}" | sed -E 's/.*\] \[([0-9]+)\/[0-9]+\].*/\1/' | sort -u | wc -l)
 REGISTRATIONS_AT_COORDINATOR=$(grep -a 'WorkerRegistry: registering worker' "${APACHE_LOG}" | sed -E 's/.*process id ([0-9]+) and.*/\1/' | sort -u | wc -l)
 COLLECTOR_REQUESTS=$(wc -l < /tmp/collector.log 2>/dev/null || echo 0)
 
-echo "ab complete: ${COMPLETE_REQUESTS}, failed: ${FAILED_REQUESTS}; threads started: ${THREAD_STARTUPS}, GSHUTDOWN: ${GSHUTDOWNS}; children registered as workers: ${REGISTERED_CHILDREN}, registrations seen by coordinator: ${REGISTRATIONS_AT_COORDINATOR}; collector requests: ${COLLECTOR_REQUESTS}; crash markers: ${CRASHES}; warnings/errors: ${PROBLEMS}; dropped because the queue was full: ${DROPS}"
+echo "ab complete: ${COMPLETE_REQUESTS}, failed: ${FAILED_REQUESTS}; threads started: ${THREAD_STARTUPS}, GSHUTDOWN: ${GSHUTDOWNS}; children registered as workers: ${REGISTERED_CHILDREN}, registrations seen by coordinator: ${REGISTRATIONS_AT_COORDINATOR}; collector requests: ${COLLECTOR_REQUESTS}; crash markers: ${CRASHES}; warnings/errors: ${PROBLEMS}; drop warnings: ${DROPS}"
 
 check "Apache runs with a threaded MPM" "$(apache2 -V | grep -q 'Server MPM: *event'; echo $?)"
 check "all requests completed (${COMPLETE_REQUESTS} of ${REQUESTS})" "$([ "${COMPLETE_REQUESTS}" = "${REQUESTS}" ]; echo $?)"
@@ -93,7 +93,7 @@ check "no warnings, errors or critical messages in the distro log" "$([ "${PROBL
 
 if [ "${PROBLEMS}" -gt 0 ]; then
     echo "--- warnings, errors and critical messages:"
-    grep -a -E '\[WARNING \]|\[ERROR   \]|\[CRITICAL\]' "${APACHE_LOG}" | grep -a -v -E 'failed to send chunked message|Dropping payload|failed to send EstablishConnectionCommand|Native part and PHP part versions do NOT match' | cut -c1-4000 | head -n 5
+    grep -a -E '\[WARNING \]|\[ERROR   \]|\[CRITICAL\]' "${APACHE_LOG}" | grep -a -v -E 'Dropping payload|failed to send EstablishConnectionCommand|Native part and PHP part versions do NOT match' | cut -c1-4000 | head -n 5
 fi
 
 if [ "${CRASHES}" -gt 0 ]; then

@@ -119,7 +119,7 @@ std::shared_ptr<ProcessState> ProcessState::ensure() {
 
     state->processor_ = std::make_shared<coordinator::ChunkedMessageProcessor>(state->logger_, state->sharedDataQueue_, [](const std::span<const std::byte>) {});
     auto sendPayload = [processor = state->processor_](std::string const &payload) { return processor->sendPayload(payload); };
-    state->httpTransportAsync_ = std::make_shared<coordinator::CoordinatorTelemetrySignalsSender>(state->logger_, sendPayload);
+    state->httpTransportAsync_ = std::make_shared<coordinator::CoordinatorTelemetrySignalsSender>(state->logger_, sendPayload, [processor = state->processor_]() { return processor->queuedMessages(); });
     state->workerRegistrar_ = std::make_shared<coordinator::WorkerRegistrar>(state->logger_, sendPayload);
     state->forkableRegistry_ = std::make_shared<ForkableRegistry>();
     state->forkableRegistry_->registerForkable(state->workerRegistrar_);

@@ -70,6 +70,10 @@ public:
     }
 
     bool sendPayload(const std::string &payload);
+    // Number of messages waiting in the queue, takes the queue lock: for diagnostics only.
+    std::size_t queuedMessages() const {
+        return sharedDataQueue_->numMessages();
+    }
     void processReceivedChunk(const CoordinatorPayload *chunk, size_t chunkSize);
     void cleanupAbandonedMessages(std::chrono::steady_clock::time_point now, std::chrono::milliseconds maxAge);
 

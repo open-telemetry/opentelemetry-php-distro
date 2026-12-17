@@ -29,13 +29,7 @@ public:
         try {
             // system_clock, same as for timed_receive: Boost.Interprocess timed operations use it
             const bool sent = timeout.count() <= 0 ? queue_->try_send(data, size, 0) : queue_->timed_send(data, size, 0, std::chrono::system_clock::now() + timeout);
-            if (!sent) { // the queue is still full, the message is not stored
-                if (logger_) {
-                    ELOG_DEBUG(logger_, COORDINATOR, "CoordinatorProcess: message_queue is full, message dropped");
-                }
-                return false;
-            }
-            return true;
+            return sent; // false: the queue is still full, the message is not stored; the caller reports it
         } catch (boost::interprocess::interprocess_exception &ex) {
             if (logger_) {
                 ELOG_DEBUG(logger_, COORDINATOR, "CoordinatorProcess: message_queue send failed: {}", ex.what());
