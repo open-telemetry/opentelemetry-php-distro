@@ -52,6 +52,31 @@ TEST(CoordinatorTelemetrySignalsSenderTest, DroppedPayloadsAreReportedOncePerSec
     EXPECT_NE(sink->lastMessage.find("Messages in the queue: 1000 of "), std::string::npos);
 }
 
+TEST(CoordinatorTelemetrySignalsSenderTest, DropsAtTheEndOfABurstAreReportedByTheNextPayloadThatGoesThrough) {
+    auto sink = std::make_shared<CountingSink>();
+    auto logger = std::make_shared<Logger>(std::vector<std::shared_ptr<LoggerSinkInterface>>{sink});
+    std::atomic<bool> succeed = false;
+    CoordinatorTelemetrySignalsSender sender(logger, [&](std::string const &) { return succeed.load(); });
+
+    std::vector<std::byte> data(10);
+    for (int i = 0; i < 50; ++i) {
+        sender.enqueue(1, std::span<std::byte>(data));
+    }
+    EXPECT_EQ(sink->lines.load(), 1);
+
+    succeed = true;
+    sender.enqueue(1, std::span<std::byte>(data));
+    EXPECT_EQ(sink->lines.load(), 1); // less than a second since the last report
+
+    std::this_thread::sleep_for(1100ms);
+    sender.enqueue(1, std::span<std::byte>(data));
+    EXPECT_EQ(sink->lines.load(), 2);
+    EXPECT_NE(sink->lastMessage.find("49 payloads were dropped"), std::string::npos);
+
+    sender.enqueue(1, std::span<std::byte>(data));
+    EXPECT_EQ(sink->lines.load(), 2); // nothing more to report
+}
+
 TEST(CoordinatorTelemetrySignalsSenderTest, NothingIsLoggedWhenPayloadsAreSent) {
     auto sink = std::make_shared<CountingSink>();
     auto logger = std::make_shared<Logger>(std::vector<std::shared_ptr<LoggerSinkInterface>>{sink});

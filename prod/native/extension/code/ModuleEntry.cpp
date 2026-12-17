@@ -52,7 +52,7 @@ PHP_RINIT_FUNCTION(opentelemetry_distro) {
     OTEL_G(globals)->requestScope_->onRequestInit();
 
     // Install inferred spans hooks if enabled (handles remote config enabling after MINIT)
-    if (OTEL_G(globals)->config_->get().inferred_spans_enabled) {
+    if (OTEL_G(globals)->threadActive_ && OTEL_G(globals)->config_->get().inferred_spans_enabled) {
         opentelemetry::php::Hooking::getInstance().enableInferredSpansHooks();
     }
 

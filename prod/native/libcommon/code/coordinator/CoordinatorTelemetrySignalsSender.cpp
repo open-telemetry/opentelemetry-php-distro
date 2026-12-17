@@ -67,12 +67,22 @@ void CoordinatorTelemetrySignalsSender::enqueue(uint64_t endpointHash, std::span
 
     if (!sendPayload_(serializedCommand)) {
         droppedPayloads_.fetch_add(1, std::memory_order_relaxed);
-        const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        auto lastReportMs = lastDropReportMs_.load(std::memory_order_relaxed);
-        if (nowMs - lastReportMs >= 1000 && lastDropReportMs_.compare_exchange_strong(lastReportMs, nowMs)) {
-            const std::string queued = queuedMessages_ ? std::to_string(queuedMessages_()) + " of " + std::to_string(CoordinatorSharedDataQueue::maxQueueSize) : "unknown"s;
-            ELOG_WARNING(logger_, COORDINATOR, "CoordinatorTelemetrySignalsSender: Dropping payload. {} payloads were dropped since the last report (the queue is full or sending failed). Messages in the queue: {}. Last one: endpoint hash: {}, payload size: {}", droppedPayloads_.exchange(0), queued, endpointHash, payload.size());
+        reportDropsIfDue();
+    } else if (droppedPayloads_.load(std::memory_order_relaxed) != 0) {
+        reportDropsIfDue(); // the drops at the end of a burst are reported by the next payload that goes through
+    }
+}
+
+void CoordinatorTelemetrySignalsSender::reportDropsIfDue() {
+    const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    auto lastReportMs = lastDropReportMs_.load(std::memory_order_relaxed);
+    if (nowMs - lastReportMs >= 1000 && lastDropReportMs_.compare_exchange_strong(lastReportMs, nowMs)) {
+        const auto dropped = droppedPayloads_.exchange(0);
+        if (dropped == 0) {
+            return;
         }
+        const std::string queued = queuedMessages_ ? std::to_string(queuedMessages_()) + " of " + std::to_string(CoordinatorSharedDataQueue::maxQueueSize) : "unknown"s;
+        ELOG_WARNING(logger_, COORDINATOR, "CoordinatorTelemetrySignalsSender: Dropping payload. {} payloads were dropped since the last report (the queue is full or sending failed). Messages in the queue: {}", dropped, queued);
     }
 }
 

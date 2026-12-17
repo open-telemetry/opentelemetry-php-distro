@@ -30,6 +30,8 @@ public:
     }
 
 private:
+    void reportDropsIfDue();
+
     std::shared_ptr<LoggerInterface> logger_;
     sendPayload_t sendPayload_;
     queuedMessages_t queuedMessages_; // how many messages wait in the queue, to tell a full queue from other failures in the report
