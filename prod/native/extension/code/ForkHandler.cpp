@@ -9,6 +9,7 @@
 #include "LoggerInterface.h"
 #include "ModuleGlobals.h"
 #include "ForkableRegistry.h"
+#include "ProcessState.h"
 
 namespace opentelemetry::php {
 
@@ -24,8 +25,15 @@ static bool hasThreadGlobals() {
 }
 #endif
 
+// The logger is locked even when fork() is called by a thread that has no PHP thread globals; remembered per thread to unlock the same instance
+static thread_local std::shared_ptr<ForkableInterface> loggerLockedByThisThread;
+
 static void beforeFork() {
     if (!hasThreadGlobals()) {
+        loggerLockedByThisThread = ProcessState::loggerForkable();
+        if (loggerLockedByThisThread) {
+            loggerLockedByThisThread->prefork();
+        }
         return;
     }
     auto globals = OTEL_G(globals);
@@ -40,6 +48,10 @@ static void beforeFork() {
 
 static void afterForkInParent() {
     if (!hasThreadGlobals()) {
+        if (loggerLockedByThisThread) {
+            loggerLockedByThisThread->postfork(false);
+            loggerLockedByThisThread.reset();
+        }
         return;
     }
     auto globals = OTEL_G(globals);
@@ -54,6 +66,10 @@ static void afterForkInParent() {
 
 static void afterForkInChild() {
     if (!hasThreadGlobals()) {
+        if (loggerLockedByThisThread) {
+            loggerLockedByThisThread->postfork(true);
+            loggerLockedByThisThread.reset();
+        }
         return;
     }
     auto globals = OTEL_G(globals);

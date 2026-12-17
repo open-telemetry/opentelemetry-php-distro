@@ -22,6 +22,7 @@
 #include <main/php.h>
 #include <main/php_ini.h>
 
+#include <atomic>
 #include <mutex>
 #include <string.h>
 #include <unistd.h>
@@ -32,6 +33,7 @@ namespace {
 
 std::mutex processStateMutex;
 std::shared_ptr<ProcessState> processState;
+std::atomic<std::shared_ptr<ForkableInterface>> loggerForkableForFork; // not under processStateMutex: ensure() forks while holding it
 
 void forkCoordinatorProcess(std::shared_ptr<LoggerInterface> logger, std::function<void(ConfigurationSnapshot const &)> loggerConfigUpdateFunc, std::shared_ptr<coordinator::CoordinatorSharedDataQueue> shareDataQueue, std::shared_ptr<config::OptionValueProvider> optionValueProvider, std::shared_ptr<coordinator::CoordinatorConfigurationProvider> coordinatorConfigProvider, std::shared_ptr<PhpBridgeInterface> phpBridge, std::shared_ptr<SharedMemoryState> sharedMemory) {
     auto parentProcessId = getpid();
@@ -74,6 +76,7 @@ std::shared_ptr<ProcessState> ProcessState::ensure() {
 
     auto logger = std::make_shared<Logger>(std::vector<std::shared_ptr<LoggerSinkInterface>>{logSinkStdErr, logSinkSysLog, logSinkFile});
     state->logger_ = logger;
+    loggerForkableForFork.store(logger, std::memory_order_release);
 
     state->loggerConfigUpdateFunc_ = [logger = state->logger_, stderrsink = logSinkStdErr, syslogsink = logSinkSysLog, filesink = logSinkFile](ConfigurationSnapshot const &cfg) {
         stderrsink->setLevel(cfg.log_level_stderr);
@@ -124,6 +127,10 @@ std::shared_ptr<ProcessState> ProcessState::ensure() {
 
     processState = std::move(state);
     return processState;
+}
+
+std::shared_ptr<ForkableInterface> ProcessState::loggerForkable() {
+    return loggerForkableForFork.load(std::memory_order_acquire);
 }
 
 void ProcessState::setSdkEnvironment() {

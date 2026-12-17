@@ -6,6 +6,7 @@
 namespace opentelemetry::php {
 
 class LoggerInterface;
+class ForkableInterface;
 class ForkableRegistry;
 class SharedMemoryState;
 struct ConfigurationSnapshot;
@@ -35,6 +36,10 @@ public:
     // Sets process environment variables the OTel SDK reads (once per process; again in a forked child, which may have cleared the environment). Must not be done from PHP putenv(): the environment is shared by all threads
     // and PHP's putenv() is undone at the end of each request, which races with SDK reads in other threads. Call only when the extension is active.
     static void setSdkEnvironment();
+
+    // The logger as a forkable, available without a thread context (fork handlers can run on a thread that is not a PHP thread). Takes no lock, so it is safe to call
+    // from a fork handler while ensure() is running. Null before the first ensure().
+    static std::shared_ptr<ForkableInterface> loggerForkable();
 
     std::shared_ptr<LoggerInterface> logger_;
     std::function<void(ConfigurationSnapshot const &)> loggerConfigUpdateFunc_;
