@@ -76,10 +76,22 @@ private:
     std::string getFormattedTime() const;
     std::string getFormattedProcessData() const;
     using sinks_t = std::vector<std::shared_ptr<LoggerSinkInterface>>;
-    // replaced as a whole (copy on write) by attachSink(), so that logging does not need a lock around the sinks
-    std::atomic<std::shared_ptr<const sinks_t>> sinks_;
+    // The sinks and the features are replaced as a whole (copy on write), so that logging does not hold a lock while it writes. Copying the pointer is done under
+    // snapshotLock_ (not with std::atomic<std::shared_ptr>, which has an internal lock that a forked child could inherit locked); the lock is also held across fork.
+    std::shared_ptr<const sinks_t> sinks_;
     std::mutex attachSinkMutex_;
-    // replaced as a whole (copy on write): config updates can come from any thread while other threads are logging (ZTS)
-    std::atomic<std::shared_ptr<const std::unordered_map<opentelemetry::php::LogFeature, LogLevel>>> features_;
+    using features_t = std::unordered_map<opentelemetry::php::LogFeature, LogLevel>;
+    // config updates can come from any thread while other threads are logging (ZTS)
+    std::shared_ptr<const features_t> features_;
+    mutable SpinLock snapshotLock_; // protects sinks_ and features_ pointers
+
+    std::shared_ptr<const sinks_t> loadSinks() const {
+        std::lock_guard<SpinLock> lock(snapshotLock_);
+        return sinks_;
+    }
+    std::shared_ptr<const features_t> loadFeatures() const {
+        std::lock_guard<SpinLock> lock(snapshotLock_);
+        return features_;
+    }
 };
 }

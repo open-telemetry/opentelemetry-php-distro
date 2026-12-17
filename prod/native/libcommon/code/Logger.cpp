@@ -13,11 +13,13 @@ namespace opentelemetry::php {
 using namespace std::string_literals;
 
 void Logger::setLogFeatures(std::unordered_map<opentelemetry::php::LogFeature, LogLevel> features) {
-    features_.store(std::make_shared<const std::unordered_map<opentelemetry::php::LogFeature, LogLevel>>(std::move(features)), std::memory_order_release);
+    auto newFeatures = std::make_shared<const features_t>(std::move(features));
+    std::lock_guard<SpinLock> lock(snapshotLock_);
+    features_.swap(newFeatures);
 }
 
 bool Logger::doesFeatureMeetsLevelCondition(LogLevel level, LogFeature feature) const {
-    auto const features = features_.load(std::memory_order_acquire);
+    auto const features = loadFeatures();
     if (!features || features->empty()) {
         return doesMeetsLevelCondition(level);
     }
@@ -39,7 +41,7 @@ bool Logger::doesFeatureMeetsLevelCondition(LogLevel level, LogFeature feature) 
 
 LogLevel Logger::getMaxLogLevel() const {
     auto maxLevel = LogLevel::logLevel_off;
-    auto const sinks = sinks_.load(std::memory_order_acquire);
+    auto const sinks = loadSinks();
     for (auto const &sink : *sinks) {
         maxLevel = std::max(sink->getLevel(), maxLevel);
     }
@@ -48,7 +50,7 @@ LogLevel Logger::getMaxLogLevel() const {
 
 bool Logger::doesMeetsLevelCondition(LogLevel level) const {
     auto maxLevel = LogLevel::logLevel_off;
-    auto const sinks = sinks_.load(std::memory_order_acquire);
+    auto const sinks = loadSinks();
     for (auto const &sink : *sinks) {
         maxLevel = std::max(sink->getLevel(), maxLevel);
     }
@@ -57,25 +59,31 @@ bool Logger::doesMeetsLevelCondition(LogLevel level) const {
 
 void Logger::prefork() {
     attachSinkMutex_.lock();
-    auto const sinks = sinks_.load(std::memory_order_acquire);
+    snapshotLock_.lock();
+    auto const sinks = sinks_;
     for (auto const &sink : *sinks) {
         sink->lockForFork();
     }
 }
 
 void Logger::postfork([[maybe_unused]] bool child) {
-    auto const sinks = sinks_.load(std::memory_order_acquire);
+    auto const sinks = sinks_; // the lock is held by this thread since prefork
     for (auto it = sinks->rbegin(); it != sinks->rend(); ++it) {
         (*it)->unlockAfterFork();
     }
+    snapshotLock_.unlock();
     attachSinkMutex_.unlock();
 }
 
 void Logger::attachSink(std::shared_ptr<LoggerSinkInterface> sink) {
     std::lock_guard<std::mutex> lock(attachSinkMutex_);
-    auto sinks = std::make_shared<sinks_t>(*sinks_.load(std::memory_order_acquire));
-    sinks->emplace_back(std::move(sink));
-    sinks_.store(std::move(sinks), std::memory_order_release);
+    std::shared_ptr<const sinks_t> sinks = [&] {
+        auto copy = std::make_shared<sinks_t>(*loadSinks());
+        copy->emplace_back(std::move(sink));
+        return copy;
+    }();
+    std::lock_guard<SpinLock> snapshotLock(snapshotLock_);
+    sinks_.swap(sinks);
 }
 
 void Logger::printf(LogLevel level, const char *format, ...) const {
@@ -108,7 +116,7 @@ void Logger::printf(LogLevel level, const char *format, ...) const {
     auto processSv = outputSv.substr(indexOfProcessData, indexOfLogLevel - indexOfProcessData);
     auto levelSv = outputSv.substr(indexOfLogLevel + 1, indexOfMessage - indexOfLogLevel - 2);
 
-    auto const sinks = sinks_.load(std::memory_order_acquire);
+    auto const sinks = loadSinks();
     for (auto const &sink : *sinks) {
         if (sink->getLevel() < level) {
             continue;
@@ -142,7 +150,7 @@ void Logger::log(LogLevel level, const std::string &message) const {
     auto processSv = outputSv.substr(indexOfProcessData, indexOfLogLevel - indexOfProcessData);
     auto levelSv = outputSv.substr(indexOfLogLevel + 1, indexOfMessage - indexOfLogLevel - 2);
 
-    auto const sinks = sinks_.load(std::memory_order_acquire);
+    auto const sinks = loadSinks();
     for (auto const &sink : *sinks) {
         if (sink->getLevel() < level) {
             continue;

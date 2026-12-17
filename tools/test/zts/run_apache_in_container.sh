@@ -59,7 +59,10 @@ apache2 -k graceful
 wait "${AB_PID}"
 sleep 2
 apache2 -k graceful-stop
-for i in $(seq 1 30); do pgrep -x apache2 > /dev/null || break; sleep 1; done
+# live processes only: exited children that were not reaped yet (zombies, state Z) do not count
+live_apache() { ps -eo stat,comm | awk '$2 == "apache2" && $1 !~ /^Z/' | wc -l; }
+for i in $(seq 1 30); do [ "$(live_apache)" -eq 0 ] && break; sleep 1; done
+APACHE_STILL_RUNNING=$(live_apache)
 sleep 2
 kill "${COLLECTOR_PID}" 2>/dev/null
 
@@ -93,6 +96,7 @@ check "worker threads went through the extension lifecycle (threads started: ${T
 check "child processes registered themselves as workers, also after the graceful restart (${REGISTERED_CHILDREN} >= 3)" "$([ "${REGISTERED_CHILDREN}" -ge 3 ]; echo $?)"
 check "the coordinator process saw the worker registrations (${REGISTRATIONS_AT_COORDINATOR} >= ${REGISTERED_CHILDREN})" "$([ "${REGISTRATIONS_AT_COORDINATOR}" -gt 0 ] && [ "${REGISTRATIONS_AT_COORDINATOR}" -ge "${REGISTERED_CHILDREN}" ]; echo $?)"
 check "telemetry reached the collector (${COLLECTOR_REQUESTS})" "$([ "${COLLECTOR_REQUESTS}" -gt 0 ]; echo $?)"
+check "Apache finished the graceful stop (live processes left: ${APACHE_STILL_RUNNING})" "$([ "${APACHE_STILL_RUNNING}" -eq 0 ]; echo $?)"
 check "no crashes (segfault, exit signal, assertion)" "$([ "${CRASHES}" -eq 0 ]; echo $?)"
 check "no warnings, errors or critical messages in the distro log" "$([ "${PROBLEMS}" -eq 0 ]; echo $?)"
 
