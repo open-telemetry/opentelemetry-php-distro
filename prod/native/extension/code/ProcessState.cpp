@@ -33,7 +33,7 @@ namespace {
 std::mutex processStateMutex;
 std::shared_ptr<ProcessState> processState;
 
-void forkCoordinatorProcess(std::shared_ptr<LoggerInterface> logger, std::function<void(ConfigurationSnapshot const &)> loggerConfigUpdateFunc, std::shared_ptr<coordinator::CoordinatorSharedDataQueue> shareDataQueue, std::shared_ptr<config::OptionValueProvider> optionValueProvider, std::shared_ptr<coordinator::CoordinatorConfigurationProvider> coordinatorConfigProvider, std::shared_ptr<PhpBridgeInterface> phpBridge) {
+void forkCoordinatorProcess(std::shared_ptr<LoggerInterface> logger, std::function<void(ConfigurationSnapshot const &)> loggerConfigUpdateFunc, std::shared_ptr<coordinator::CoordinatorSharedDataQueue> shareDataQueue, std::shared_ptr<config::OptionValueProvider> optionValueProvider, std::shared_ptr<coordinator::CoordinatorConfigurationProvider> coordinatorConfigProvider, std::shared_ptr<PhpBridgeInterface> phpBridge, std::shared_ptr<SharedMemoryState> sharedMemory) {
     auto parentProcessId = getpid();
     auto processId = fork();
     if (processId < 0) {
@@ -46,7 +46,9 @@ void forkCoordinatorProcess(std::shared_ptr<LoggerInterface> logger, std::functi
 
         auto resourceDetector = std::make_shared<ResourceDetector>(std::move(phpBridge));
 
-        coordinator::CoordinatorProcess(parentProcessId, processId, logger, loggerConfigUpdateFunc, ::getVendorCustomizations ? ::getVendorCustomizations() : nullptr, optionValueProvider, std::move(shareDataQueue), coordinatorConfigProvider, std::move(resourceDetector)).start();
+        coordinator::CoordinatorProcess coordinatorProcess(parentProcessId, processId, logger, loggerConfigUpdateFunc, ::getVendorCustomizations ? ::getVendorCustomizations() : nullptr, optionValueProvider, std::move(shareDataQueue), coordinatorConfigProvider, std::move(resourceDetector));
+        coordinatorProcess.setSharedMemoryState(std::move(sharedMemory));
+        coordinatorProcess.start();
         ELOG_DEBUG(logger, COORDINATOR, "CoordinatorProcess: collector process is going to finish");
         std::exit(0);
     } else {
@@ -105,12 +107,15 @@ std::shared_ptr<ProcessState> ProcessState::ensure() {
         return std::string(*optStringView);
     });
 
+    // Created before the fork, so that the coordinator process shares it.
+    state->sharedMemory_ = std::make_shared<SharedMemoryState>();
+    state->creatorProcessId_ = ::getpid();
+
     // The coordinator process gets its own bridge instance; the one used by thread globals is created per thread.
-    forkCoordinatorProcess(state->logger_, state->loggerConfigUpdateFunc_, state->sharedDataQueue_, state->optionValueProvider_, state->coordinatorConfigProvider_, std::make_shared<PhpBridge>(state->logger_));
+    forkCoordinatorProcess(state->logger_, state->loggerConfigUpdateFunc_, state->sharedDataQueue_, state->optionValueProvider_, state->coordinatorConfigProvider_, std::make_shared<PhpBridge>(state->logger_), state->sharedMemory_);
 
     state->processor_ = std::make_shared<coordinator::ChunkedMessageProcessor>(state->logger_, state->sharedDataQueue_, [](const std::span<const std::byte>) {});
     auto sendPayload = [processor = state->processor_](std::string const &payload) { return processor->sendPayload(payload); };
-    state->sharedMemory_ = std::make_shared<SharedMemoryState>();
     state->httpTransportAsync_ = std::make_shared<coordinator::CoordinatorTelemetrySignalsSender>(state->logger_, sendPayload);
     state->workerRegistrar_ = std::make_shared<coordinator::WorkerRegistrar>(state->logger_, sendPayload);
     state->forkableRegistry_ = std::make_shared<ForkableRegistry>();
@@ -141,6 +146,9 @@ void ProcessState::setSdkEnvironment() {
 
 void ProcessState::processShutdown() {
     std::lock_guard<std::mutex> lock(processStateMutex);
+    if (processState && processState->creatorProcessId_ == ::getpid()) {
+        processState->sharedMemory_->markCreatorModuleShutDown();
+    }
     processState.reset();
 }
 

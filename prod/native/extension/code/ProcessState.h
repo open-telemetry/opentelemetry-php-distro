@@ -42,13 +42,17 @@ public:
     std::shared_ptr<coordinator::CoordinatorConfigurationProvider> coordinatorConfigProvider_;
     std::shared_ptr<config::OptionValueProvider> optionValueProvider_;
 
+    // Shared with the coordinator process (created before the fork).
+    std::shared_ptr<SharedMemoryState> sharedMemory_;
+
     // Created after the coordinator process is forked, so only the worker side has them. All threads send to the coordinator through one processor
     // (message ids must be unique per sender process).
-    std::shared_ptr<SharedMemoryState> sharedMemory_;
     std::shared_ptr<coordinator::ChunkedMessageProcessor> processor_;
     std::shared_ptr<transport::HttpTransportAsyncInterface> httpTransportAsync_;
     std::shared_ptr<coordinator::WorkerRegistrar> workerRegistrar_;
     std::shared_ptr<ForkableRegistry> forkableRegistry_; // forkables that exist once per process; per-thread ones live in AgentGlobals
+
+    pid_t creatorProcessId_ = 0;
 
 private:
     ProcessState() = default;
