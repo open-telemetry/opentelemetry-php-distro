@@ -92,7 +92,11 @@ void CoordinatorProcess::coordinatorLoop() {
     char buffer[CoordinatorSharedDataQueue::maxMqPayloadSize];
     while (working_.load()) {
         try {
-            processor_.tryReceiveMessage(buffer, CoordinatorSharedDataQueue::maxMqPayloadSize);
+            const bool received = processor_.tryReceiveMessage(buffer, CoordinatorSharedDataQueue::maxMqPayloadSize);
+            // the queue is drained before stopping, payloads sent by the last workers are not lost
+            if (!received && stopRequested_.load()) {
+                working_ = false;
+            }
         } catch (std::exception const &ex) {
             ELOG_WARNING(logger_, COORDINATOR, "CoordinatorProcess: exception in coordinator loop: '{}'", ex.what());
         }
@@ -109,7 +113,7 @@ void CoordinatorProcess::setupPeriodicTasks() {
             if (registry->getWorkerCount() > 0) {
                 ELOG_DEBUG(logger_, COORDINATOR, "CoordinatorProcess: there are still {} alive workers, continuing work", registry->getWorkerCount());
             } else {
-                working_ = false;
+                stopRequested_ = true;
             }
         }
 

@@ -74,6 +74,7 @@ private:
 
 private:
     std::atomic_bool working_ = true;
+    std::atomic_bool stopRequested_ = false;
     int processId_;
     int parentProcessId_;
     std::shared_ptr<SharedMemoryState> sharedMemory_;
