@@ -41,6 +41,10 @@ ZEND_DECLARE_MODULE_GLOBALS( opentelemetry_distro )
 PHP_RINIT_FUNCTION(opentelemetry_distro) {
     opentelemetry::php::threadStartup();
 
+    if (OTEL_G(globals)->threadActive_) {
+        opentelemetry::php::ProcessState::setSdkEnvironment();
+    }
+
     OTEL_G(globals)->requestScope_->onRequestInit();
 
     // Install inferred spans hooks if enabled (handles remote config enabling after MINIT)

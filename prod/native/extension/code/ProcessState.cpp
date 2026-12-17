@@ -120,15 +120,20 @@ std::shared_ptr<ProcessState> ProcessState::ensure() {
 }
 
 void ProcessState::setSdkEnvironment() {
-    // Once per process, but a forked worker (e.g. PHP-FPM clears the environment of its workers) is a new process, so it is tracked by pid.
-    // Unset COMPOSER_DEV_MODE would be needed if OTel SDK's ComposerHandler::isRunning() returned true (it skips SdkAutoloader::autoload()). Currently the test infrastructure handles it.
+    // Once per process. A forked worker is a new process that may have lost the variable: PHP-FPM clears the environment of its workers (clear_env)
+    // after MINIT, so this is also called from RINIT. The variable is written only when it is missing, so a process that inherited it (Apache children)
+    // does not call setenv while its other threads may already be reading the environment.
     static std::mutex mutex;
-    static pid_t pidOfLastSet = 0;
+    static pid_t pidOfLastCheck = 0;
     std::lock_guard<std::mutex> lock(mutex);
     const pid_t currentPid = ::getpid();
-    if (pidOfLastSet != currentPid) {
+    if (pidOfLastCheck == currentPid) {
+        return;
+    }
+    pidOfLastCheck = currentPid;
+    const char *current = ::getenv("OTEL_PHP_AUTOLOAD_ENABLED");
+    if (current == nullptr || std::string_view(current) != "true") {
         ::setenv("OTEL_PHP_AUTOLOAD_ENABLED", "true", 1);
-        pidOfLastSet = currentPid;
     }
 }
 
