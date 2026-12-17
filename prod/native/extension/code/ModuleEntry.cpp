@@ -41,6 +41,10 @@ ZEND_DECLARE_MODULE_GLOBALS( opentelemetry_distro )
 PHP_RINIT_FUNCTION(opentelemetry_distro) {
     opentelemetry::php::threadStartup();
 
+    if (!OTEL_G(globals)) {
+        return SUCCESS;
+    }
+
     if (OTEL_G(globals)->threadActive_) {
         opentelemetry::php::ProcessState::setSdkEnvironment();
     }
@@ -56,12 +60,16 @@ PHP_RINIT_FUNCTION(opentelemetry_distro) {
 }
 
 PHP_RSHUTDOWN_FUNCTION(opentelemetry_distro) {
-    OTEL_G(globals)->requestScope_->onRequestShutdown();
+    if (OTEL_G(globals)) {
+        OTEL_G(globals)->requestScope_->onRequestShutdown();
+    }
     return SUCCESS;
 }
 
 zend_result  opentelemetry_distro_request_postdeactivate(void) {
-    OTEL_G(globals)->requestScope_->onRequestPostDeactivate();
+    if (OTEL_G(globals)) {
+        OTEL_G(globals)->requestScope_->onRequestPostDeactivate();
+    }
     return SUCCESS;
 }
 
