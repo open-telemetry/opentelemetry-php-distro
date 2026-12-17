@@ -154,7 +154,8 @@ void Hooking::enableInferredSpansHooks() {
     std::lock_guard<std::mutex> lock(inferredSpansHooksMutex_);
     if (!inferredSpansHooksInstalled_.load(std::memory_order_relaxed)) {
         ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "Hooked into zend_execute_internal and zend_interrupt_function");
-        // plain pointers read by the engine in all threads: store them atomically at least, so that a reader never sees a torn value
+        // This can run in RINIT while other threads execute PHP (inferred spans enabled later, e.g. by remote configuration). The engine reads these plain pointers without synchronization, which is formally a data race.
+        // The pointers change once, from the original value to our hook, and the aligned pointer store is atomic on x86-64 and arm64 (the latter is not tested), so a reader sees the old or the new value; the atomic store avoids a torn one.
         auto *const executeInternalHook = &otel_execute_internal;
         auto *const interruptFunctionHook = &otel_interrupt_function;
         __atomic_store(&zend_execute_internal, &executeInternalHook, __ATOMIC_RELEASE);
