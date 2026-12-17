@@ -117,6 +117,19 @@ TEST(LoggerForkTest, PreforkAndPostforkCallSinks) {
     log.postfork(false);
 }
 
+TEST(LoggerConcurrencyTest, SettingTheFeaturesRepeatedlyKeepsTheLastOnes) {
+    auto sink = std::make_shared<::testing::NiceMock<LoggerSinkMock>>();
+    ON_CALL(*sink, getLevel).WillByDefault(::testing::Return(LogLevel::logLevel_error));
+    Logger log{{sink}};
+
+    for (int i = 0; i < 1000; ++i) {
+        log.setLogFeatures({{LogFeature::MODULE, LogLevel::logLevel_debug}});
+        EXPECT_TRUE(log.doesFeatureMeetsLevelCondition(LogLevel::logLevel_debug, LogFeature::MODULE));
+        log.setLogFeatures({{LogFeature::MODULE, LogLevel::logLevel_error}});
+        EXPECT_FALSE(log.doesFeatureMeetsLevelCondition(LogLevel::logLevel_debug, LogFeature::MODULE));
+    }
+}
+
 TEST(LoggerConcurrencyTest, AttachSinkWhileOtherThreadsLog) {
     auto first = std::make_shared<::testing::NiceMock<LoggerSinkMock>>();
     ON_CALL(*first, getLevel).WillByDefault(::testing::Return(LogLevel::logLevel_info));

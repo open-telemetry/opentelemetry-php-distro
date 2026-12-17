@@ -86,6 +86,7 @@ private:
     std::atomic<const features_t *> features_{nullptr};
     std::mutex updateMutex_; // serializes the updates, also held across fork
     std::vector<std::shared_ptr<const void>> retained_;
+    std::vector<std::shared_ptr<const features_t>> retainedFeatures_; // the distinct sets of features set so far, bounded by the number of different configurations
 
     // Writers to the sinks run without a lock. A fork waits until the writes in progress are finished (a child must not inherit a lock held inside a sink, e.g. by syslog())
     // and holds the new ones back until it is done. A counter and a flag, not a mutex: nothing that a forked child could inherit locked.
