@@ -117,15 +117,13 @@ std::shared_ptr<ProcessState> ProcessState::ensure() {
     state->coordinatorConfigProvider_ = std::make_shared<coordinator::CoordinatorConfigurationProvider>(state->logger_);
 
     state->optionValueProvider_ = std::make_shared<config::OptionValueProvider>([](std::string_view iniName) -> std::optional<std::string> {
+        // The value belongs to the process-wide INI hash shared by all threads: it is copied without touching its reference count (not atomic), which AutoZval would do
         auto val = cfg_get_entry(iniName.data(), iniName.length());
-
-        AutoZval autoZval(val);
-        auto optStringView = autoZval.getOptStringView();
-        if (!optStringView.has_value()) {
+        if (!val || Z_TYPE_P(val) != IS_STRING) {
             return std::nullopt;
         }
 
-        return std::string(*optStringView);
+        return std::string(Z_STRVAL_P(val), Z_STRLEN_P(val));
     });
 
     // Created before the fork, so that the coordinator process shares it.
