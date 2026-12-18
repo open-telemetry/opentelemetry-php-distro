@@ -2,6 +2,7 @@
 
 #include "LoggerInterface.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <functional>
@@ -82,8 +83,10 @@ public:
     bool tryReceiveMessage(char *buffer, size_t bufferSize);
 
     // How long a sender waits for a free slot in the queue for every chunk, zero means no waiting. Process wide, updated from the thread configuration.
+    // The coordinator discards an incomplete message after 10 seconds, so a wait for one chunk is limited to half of that.
+    static constexpr std::chrono::milliseconds maxSendTimeout{5000};
     void setSendTimeout(std::chrono::milliseconds timeout) {
-        sendTimeoutMs_.store(timeout.count(), std::memory_order_relaxed);
+        sendTimeoutMs_.store(std::min(timeout, maxSendTimeout).count(), std::memory_order_relaxed);
     }
 
 private:
