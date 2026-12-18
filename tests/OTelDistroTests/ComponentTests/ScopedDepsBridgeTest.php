@@ -103,7 +103,7 @@ final class ScopedDepsBridgeTest extends ComponentTestCaseBase
 
         // The custom span is exported either way: the app's own (unscoped) open-telemetry/sdk auto-registers
         // a real TracerProvider via the same OTEL_EXPORTER_OTLP_ENDPOINT the test harness points at the distro
-        // (PhpPartFacade forces OTEL_PHP_AUTOLOAD_ENABLED=true before the app's autoloader runs). What the
+        // (the native part sets OTEL_PHP_AUTOLOAD_ENABLED=true before the PHP part is bootstrapped). What the
         // bridge changes is whether that TracerProvider is the distro's own (custom span joins the root's
         // trace) or the app's disconnected one (custom span becomes the root of its own separate trace).
         $agentBackendComms = $testCaseHandle->waitForEnoughAgentBackendComms(WaitForOTelSignalCounts::spans(2));
