@@ -38,6 +38,9 @@ std::mutex sdkEnvironmentMutex;
 thread_local bool inEnsure = false;
 thread_local bool forkLockedProcessStateMutex = false;
 std::shared_ptr<ProcessState> processState;
+// Set only in the coordinator process (a fork of the creator): it has no PHP threads and must not wait for the environment lock of a thread that does not exist there.
+// Every other process, including the forked workers of a threaded web server, takes the lock.
+std::atomic<bool> inCoordinatorProcess{false};
 // Read by the fork handlers without processStateMutex (ensure() forks while holding it) and without an internal lock (std::atomic<std::shared_ptr> has one that a forked child could inherit locked).
 // The loggers are never destroyed, so the pointer stays valid; there is one per module initialization.
 std::atomic<ForkableInterface *> loggerForkableForFork{nullptr};
@@ -55,6 +58,7 @@ void forkCoordinatorProcess(std::shared_ptr<LoggerInterface> logger, std::functi
         }
     } else if (processId == 0) {
         ELOG_DEBUG(logger, COORDINATOR, "CoordinatorProcess starting collector process");
+        inCoordinatorProcess = true;
         registerSigSegvHandler(logger.get());
 
         auto resourceDetector = std::make_shared<ResourceDetector>(std::move(phpBridge));
@@ -125,10 +129,9 @@ std::shared_ptr<ProcessState> ProcessState::ensure() {
 
         return std::string(Z_STRVAL_P(val), Z_STRLEN_P(val));
     },
-    [creatorPid = ::getpid()](std::string_view name) -> std::optional<std::string> {
+    [](std::string_view name) -> std::optional<std::string> {
         // PHP changes the environment of the process (putenv(), restoring it after a request) from any thread under this lock, getenv() has to take it as well.
-        // The coordinator process is a fork of the creator that must not wait for a lock a thread of the parent could hold: it has no PHP threads and nobody changes its environment.
-        const bool lock = ::getpid() == creatorPid;
+        const bool lock = !inCoordinatorProcess.load();
         if (lock) {
             tsrm_env_lock();
         }
