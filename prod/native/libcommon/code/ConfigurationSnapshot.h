@@ -101,7 +101,7 @@ struct ConfigurationSnapshot {
     LogLevel OTEL_PHP_LOG_LEVEL_SYSLOG = LogLevel::logLevel_info;
     std::string OTEL_PHP_LOG_FEATURES;
     std::string OTEL_PHP_DEBUG_DIAGNOSTICS_FILE;
-    std::size_t OTEL_PHP_MAX_SEND_QUEUE_SIZE = 2 * 1024 * 1204;
+    std::size_t OTEL_PHP_MAX_SEND_QUEUE_SIZE = 2 * 1024 * 1024;
     bool OTEL_PHP_ASYNC_TRANSPORT = true;
     std::chrono::milliseconds OTEL_PHP_ASYNC_TRANSPORT_SHUTDOWN_TIMEOUT = std::chrono::seconds(30);
     std::chrono::milliseconds OTEL_PHP_COORDINATOR_QUEUE_SEND_TIMEOUT = std::chrono::milliseconds(0);
