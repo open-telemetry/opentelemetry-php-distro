@@ -16,7 +16,7 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8082
 
 mkdir -p /collector && cp /test/collector.php /collector/index.php
 rm -f /tmp/collector.log
-php -S 127.0.0.1:8082 -t /collector /collector/index.php > /tmp/collector.out 2>&1 &
+php -n -S 127.0.0.1:8082 -t /collector /collector/index.php > /tmp/collector.out 2>&1 &
 COLLECTOR_PID=$!
 sleep 1
 

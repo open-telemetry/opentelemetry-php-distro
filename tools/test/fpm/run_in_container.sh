@@ -14,7 +14,7 @@ echo 'extension=/otel/opentelemetry_php_distro_loader.so' > /usr/local/etc/php/c
 
 mkdir -p /collector /var/www/html
 cp /test/collector.php /collector/index.php
-php -S 127.0.0.1:8082 -t /collector /collector/index.php > /tmp/collector.out 2>&1 &
+php -n -S 127.0.0.1:8082 -t /collector /collector/index.php > /tmp/collector.out 2>&1 &
 COLLECTOR_PID=$!
 
 cat > /var/www/html/index.php <<'PHP'
