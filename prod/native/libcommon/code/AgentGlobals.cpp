@@ -43,8 +43,7 @@ AgentGlobals::AgentGlobals(std::shared_ptr<LoggerInterface> logger,
         std::shared_ptr<SharedMemoryState> sharedMemory,
         std::shared_ptr<coordinator::ChunkedMessageProcessor> processor,
         std::shared_ptr<transport::HttpTransportAsyncInterface> httpTransportAsync,
-        std::shared_ptr<coordinator::WorkerRegistrar> workerRegistrar,
-        std::function<void()> beforeBootstrap) :
+        std::shared_ptr<coordinator::WorkerRegistrar> workerRegistrar) :
     vendorCustomizations_(::getVendorCustomizations ? ::getVendorCustomizations() : nullptr),
     processForkableRegistry_(std::move(processForkableRegistry)),
     forkableRegistry_(std::make_shared<ForkableRegistry>()),
@@ -65,7 +64,7 @@ AgentGlobals::AgentGlobals(std::shared_ptr<LoggerInterface> logger,
     sapi_(std::make_shared<opentelemetry::php::PhpSapi>(bridge_->getPhpSapiName())),
     inferredSpans_(std::move(inferredSpans)),
     periodicTaskExecutor_(),
-    requestScope_(std::make_shared<opentelemetry::php::RequestScope>(logger_, bridge_, sapi_, sharedMemory_, dependencyAutoLoaderGuard_, inferredSpans_, config_, [hs = hooksStorage_]() { hs->clear(); }, [this]() { return getPeriodicTaskExecutor();}, [this]() { return coordinatorConfigReader_->triggerUpdateIfChanged(); }, std::move(beforeBootstrap))),
+    requestScope_(std::make_shared<opentelemetry::php::RequestScope>(logger_, bridge_, sapi_, sharedMemory_, dependencyAutoLoaderGuard_, inferredSpans_, config_, [hs = hooksStorage_]() { hs->clear(); }, [this]() { return getPeriodicTaskExecutor();}, [this]() { return coordinatorConfigReader_->triggerUpdateIfChanged(); })),
     workerRegistrar_(std::move(workerRegistrar))
     {
         if (vendorCustomizations_) {

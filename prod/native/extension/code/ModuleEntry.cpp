@@ -41,6 +41,10 @@ ZEND_DECLARE_MODULE_GLOBALS( opentelemetry_distro )
 PHP_RINIT_FUNCTION(opentelemetry_distro) {
     opentelemetry::php::threadStartup();
 
+    if (OTEL_G(globals)->threadActive_) {
+        opentelemetry::php::ProcessState::setSdkEnvironment();
+    }
+
     OTEL_G(globals)->requestScope_->onRequestInit();
 
     // Install inferred spans hooks if enabled (handles remote config enabling after MINIT)
@@ -85,7 +89,7 @@ static AgentGlobals *createThreadGlobals(std::shared_ptr<ProcessState> const &pr
     });
 
     try {
-        return new AgentGlobals(logger, processState->loggerConfigUpdateFunc_, std::move(phpBridge), std::move(hooksStorage), std::move(inferredSpans), processState->coordinatorConfigProvider_, processState->optionValueProvider_, processState->forkableRegistry_, processState->sharedMemory_, processState->processor_, processState->httpTransportAsync_, processState->workerRegistrar_, []() { ProcessState::setSdkEnvironment(); });
+        return new AgentGlobals(logger, processState->loggerConfigUpdateFunc_, std::move(phpBridge), std::move(hooksStorage), std::move(inferredSpans), processState->coordinatorConfigProvider_, processState->optionValueProvider_, processState->forkableRegistry_, processState->sharedMemory_, processState->processor_, processState->httpTransportAsync_, processState->workerRegistrar_);
     } catch (std::exception const &e) {
         // the thread cannot work without its globals and the callbacks of the engine use them without checking: there is no sensible way to continue
         ELOGF_CRITICAL(logger, MODULE, "Unable to allocate AgentGlobals, terminating. '%s'", e.what());
