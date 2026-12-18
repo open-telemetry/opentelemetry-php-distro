@@ -254,7 +254,7 @@ function build_docker_env_vars_command_line_part () {
 }
 
 # The default official php:8.6 docker images (php:8.6-cli, php:8.6-alpine, ...) are ZTS builds (docker-library/php#1686)
-# and the distro does not support ZTS. NTS images for 8.6 are published as separate variants (php:8.6-nts, php:8.6-nts-alpine),
+# and the scripts that use this function test the NTS build. NTS images for 8.6 are published as separate variants (php:8.6-nts, php:8.6-nts-alpine),
 # they come without php-fpm.
 #
 # Prints the docker image to use for running the distro with the given PHP version.

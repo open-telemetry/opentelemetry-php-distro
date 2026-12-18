@@ -2,7 +2,7 @@
 
 ### What's changed
 
-- feat: support thread-safe (ZTS) PHP, for example Apache with the `event` or `worker` MPM. Every package contains libraries for both non-thread-safe and thread-safe PHP. See [Thread-safe (ZTS) PHP](supported-technologies.md#thread-safe-zts-php). (#189)
+- feat: support thread-safe (ZTS) PHP, for example Apache with the `event` or `worker` MPM. Every package contains libraries for both non-thread-safe and thread-safe PHP. See [Thread-safe (ZTS) PHP](https://github.com/open-telemetry/opentelemetry-php-distro/blob/main/docs/reference/supported-technologies.md#thread-safe-zts-php). (#189)
 - feat: add the `OTEL_PHP_COORDINATOR_QUEUE_SEND_TIMEOUT` option (default `0`, no waiting) and enlarge the queue to the coordinator to 1000 messages. (#189)
 
 ## 0.9.2
