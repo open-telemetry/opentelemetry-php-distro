@@ -114,6 +114,9 @@ void Logger::attachSink(std::shared_ptr<LoggerSinkInterface> sink) {
 }
 
 void Logger::printf(LogLevel level, const char *format, ...) const {
+    // opened before the time is formatted (gmtime_r takes a libc lock): prefork() waits for this thread, so a child cannot inherit that lock held
+    WriteScope writeScope(*this);
+
     va_list args;
     va_start(args, format);
     auto msg = opentelemetry::utils::stringVPrintf(format, args);
@@ -143,7 +146,6 @@ void Logger::printf(LogLevel level, const char *format, ...) const {
     auto processSv = outputSv.substr(indexOfProcessData, indexOfLogLevel - indexOfProcessData);
     auto levelSv = outputSv.substr(indexOfLogLevel + 1, indexOfMessage - indexOfLogLevel - 2);
 
-    WriteScope writeScope(*this);
     for (auto const &sink : *sinks_.load(std::memory_order_acquire)) {
         if (sink->getLevel() < level) {
             continue;
@@ -153,6 +155,8 @@ void Logger::printf(LogLevel level, const char *format, ...) const {
 }
 
 void Logger::log(LogLevel level, const std::string &message) const {
+    WriteScope writeScope(*this); // see printf()
+
     std::string output = "[OTEL] "s;
     output.append(getFormattedTime());
     output.append(" ");
@@ -177,7 +181,6 @@ void Logger::log(LogLevel level, const std::string &message) const {
     auto processSv = outputSv.substr(indexOfProcessData, indexOfLogLevel - indexOfProcessData);
     auto levelSv = outputSv.substr(indexOfLogLevel + 1, indexOfMessage - indexOfLogLevel - 2);
 
-    WriteScope writeScope(*this);
     for (auto const &sink : *sinks_.load(std::memory_order_acquire)) {
         if (sink->getLevel() < level) {
             continue;
