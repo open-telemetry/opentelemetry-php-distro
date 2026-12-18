@@ -41,7 +41,7 @@ TEST_F(LoggerTest, test) {
     log_.printf(LogLevel::logLevel_info, "very basic log %d", 1234);
 }
 
-TEST(LoggerForkTest, FileSinkWaitsBetweenPreforkAndPostfork) {
+TEST(LoggerForkTest, LogWaitsBetweenPreforkAndPostfork) {
     auto fileSink = std::make_shared<LoggerSinkFile>();
     fileSink->setLevel(LogLevel::logLevel_info);
     char path[] = "/tmp/otel_logger_test_XXXXXX";
@@ -63,6 +63,38 @@ TEST(LoggerForkTest, FileSinkWaitsBetweenPreforkAndPostfork) {
     log.postfork(false);
     other.join();
     EXPECT_TRUE(logged);
+    std::remove(path);
+}
+
+TEST(LoggerForkTest, FileSinkLockForForkBlocksReopenAndWrite) {
+    auto fileSink = std::make_shared<LoggerSinkFile>();
+    fileSink->setLevel(LogLevel::logLevel_info);
+    char path[] = "/tmp/otel_logger_test_XXXXXX";
+    int fd = mkstemp(path);
+    ASSERT_GE(fd, 0);
+    close(fd);
+    ASSERT_TRUE(fileSink->reopen(path));
+
+    std::atomic<bool> reopened = false;
+    std::atomic<bool> written = false;
+    fileSink->lockForFork();
+    std::thread reopenThread([&] {
+        fileSink->reopen(path);
+        reopened = true;
+    });
+    std::thread writeThread([&] {
+        fileSink->writeLog("line\n", "line"sv, ""sv, ""sv, ""sv);
+        written = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_FALSE(reopened);
+    EXPECT_FALSE(written);
+
+    fileSink->unlockAfterFork();
+    reopenThread.join();
+    writeThread.join();
+    EXPECT_TRUE(reopened);
+    EXPECT_TRUE(written);
     std::remove(path);
 }
 
