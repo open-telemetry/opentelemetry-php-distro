@@ -22,7 +22,9 @@ public:
         : logger_(std::move(logger)), sendPayload_(std::move(sendPayload)), queuedMessages_(std::move(queuedMessages)) {
     }
 
-    ~CoordinatorTelemetrySignalsSender() = default;
+    ~CoordinatorTelemetrySignalsSender() {
+        logDrops(droppedPayloads_.exchange(0)); // the last burst of drops is reported when the process shuts down
+    }
 
     void initializeConnection(std::string endpointUrl, std::size_t endpointHash, std::string contentType, enpointHeaders_t const &endpointHeaders, std::chrono::milliseconds timeout, std::size_t maxRetries, std::chrono::milliseconds retryDelay, opentelemetry::php::transport::HttpEndpointSSLOptions sslOptions) override;
     void enqueue(std::size_t endpointHash, std::span<std::byte> payload, responseCallback_t callback = {}) override;
@@ -31,6 +33,7 @@ public:
 
 private:
     void reportDropsIfDue();
+    void logDrops(uint64_t dropped);
 
     std::shared_ptr<LoggerInterface> logger_;
     sendPayload_t sendPayload_;

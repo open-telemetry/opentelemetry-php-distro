@@ -77,6 +77,21 @@ TEST(CoordinatorTelemetrySignalsSenderTest, DropsAtTheEndOfABurstAreReportedByTh
     EXPECT_EQ(sink->lines.load(), 2); // nothing more to report
 }
 
+TEST(CoordinatorTelemetrySignalsSenderTest, DropsNotReportedYetAreReportedWhenTheSenderIsDestroyed) {
+    auto sink = std::make_shared<CountingSink>();
+    auto logger = std::make_shared<Logger>(std::vector<std::shared_ptr<LoggerSinkInterface>>{sink});
+    {
+        CoordinatorTelemetrySignalsSender sender(logger, [](std::string const &) { return false; });
+        std::vector<std::byte> data(10);
+        for (int i = 0; i < 20; ++i) {
+            sender.enqueue(1, std::span<std::byte>(data));
+        }
+        EXPECT_EQ(sink->lines.load(), 1);
+    }
+    EXPECT_EQ(sink->lines.load(), 2);
+    EXPECT_NE(sink->lastMessage.find("19 payloads were dropped"), std::string::npos);
+}
+
 TEST(CoordinatorTelemetrySignalsSenderTest, NothingIsLoggedWhenPayloadsAreSent) {
     auto sink = std::make_shared<CountingSink>();
     auto logger = std::make_shared<Logger>(std::vector<std::shared_ptr<LoggerSinkInterface>>{sink});
