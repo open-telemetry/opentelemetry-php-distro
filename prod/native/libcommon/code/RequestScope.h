@@ -21,8 +21,9 @@ public:
     using clearHooks_t = std::function<void()>;
     using getPeriodicTaskExecutor_t = std::function<std::shared_ptr<PeriodicTaskExecutor>()>;
     using triggerRemoteConfigUpdates_t = std::function<bool()>;
+    using beforeBootstrap_t = std::function<void()>;
 
-    RequestScope(std::shared_ptr<LoggerInterface> log, std::shared_ptr<PhpBridgeInterface> bridge, std::shared_ptr<PhpSapi> sapi, std::shared_ptr<SharedMemoryState> sharedMemory, std::shared_ptr<DependencyAutoLoaderGuard> dependencyGuard, std::shared_ptr<InferredSpans> inferredSpans, std::shared_ptr<ConfigurationStorage> config, clearHooks_t clearHooks, getPeriodicTaskExecutor_t getPeriodicTaskExecutor, triggerRemoteConfigUpdates_t triggerRemoteConfigUpdates) : log_(log), bridge_(std::move(bridge)), sapi_(std::move(sapi)), sharedMemory_(sharedMemory), dependencyGuard_(dependencyGuard), inferredSpans_(std::move(inferredSpans)), config_(config), clearHooks_(std::move(clearHooks)), getPeriodicTaskExecutor_(std::move(getPeriodicTaskExecutor)), triggerRemoteConfigUpdates_(std::move(triggerRemoteConfigUpdates)) {
+    RequestScope(std::shared_ptr<LoggerInterface> log, std::shared_ptr<PhpBridgeInterface> bridge, std::shared_ptr<PhpSapi> sapi, std::shared_ptr<SharedMemoryState> sharedMemory, std::shared_ptr<DependencyAutoLoaderGuard> dependencyGuard, std::shared_ptr<InferredSpans> inferredSpans, std::shared_ptr<ConfigurationStorage> config, clearHooks_t clearHooks, getPeriodicTaskExecutor_t getPeriodicTaskExecutor, triggerRemoteConfigUpdates_t triggerRemoteConfigUpdates, beforeBootstrap_t beforeBootstrap = {}) : log_(log), bridge_(std::move(bridge)), sapi_(std::move(sapi)), sharedMemory_(sharedMemory), dependencyGuard_(dependencyGuard), inferredSpans_(std::move(inferredSpans)), config_(config), clearHooks_(std::move(clearHooks)), getPeriodicTaskExecutor_(std::move(getPeriodicTaskExecutor)), triggerRemoteConfigUpdates_(std::move(triggerRemoteConfigUpdates)), beforeBootstrap_(std::move(beforeBootstrap)) {
     }
 
     void onRequestInit() {
@@ -79,6 +80,10 @@ public:
         if (!bridge_->isScriptRestricedByOpcacheAPI() && bridge_->detectOpcacheRestartPending()) {
             ELOGF_WARNING(log_, REQUEST, "Detected that opcache reset is in a pending state. Instrumentation has been disabled for this request. There may be warnings or errors logged for this request.");
             return;
+        }
+
+        if (beforeBootstrap_) {
+            beforeBootstrap_(); // only here, so that a request that does not bootstrap leaves the environment of the application as it is
         }
 
         bootstrapSuccessfull_ = bootstrapPHPSideInstrumentation(requestStartTime);
@@ -182,6 +187,7 @@ private:
     clearHooks_t clearHooks_;
     getPeriodicTaskExecutor_t getPeriodicTaskExecutor_;
     triggerRemoteConfigUpdates_t triggerRemoteConfigUpdates_;
+    beforeBootstrap_t beforeBootstrap_;
     size_t requestCounter_ = 0;
     bool bootstrapSuccessfull_ = false;
     bool preloadDetected_ = false;

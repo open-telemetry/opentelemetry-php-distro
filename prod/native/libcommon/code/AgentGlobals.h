@@ -65,7 +65,8 @@ public:
         std::shared_ptr<SharedMemoryState> sharedMemory,
         std::shared_ptr<coordinator::ChunkedMessageProcessor> processor,
         std::shared_ptr<transport::HttpTransportAsyncInterface> httpTransportAsync,
-        std::shared_ptr<coordinator::WorkerRegistrar> workerRegistrar);
+        std::shared_ptr<coordinator::WorkerRegistrar> workerRegistrar,
+        std::function<void()> beforeBootstrap);
 
     ~AgentGlobals();
 

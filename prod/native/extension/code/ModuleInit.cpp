@@ -77,8 +77,6 @@ void threadStartup() {
         return;
     }
 
-    ProcessState::setSdkEnvironment();
-
     // add config update watcher in worker process
     globals->coordinatorConfigReader_->addConfigUpdateWatcher([globals](opentelemetry::php::coordinator::CoordinatorConfigurationReader::configFiles_t const &cfgFiles) {
         ELOG_DEBUG(globals->logger_, COORDINATOR, "Received config update with {} files. Updating dynamic config and global config storage", cfgFiles.size());
