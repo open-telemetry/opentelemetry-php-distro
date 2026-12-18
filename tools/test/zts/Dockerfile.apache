@@ -1,0 +1,27 @@
+# Apache with mpm_event (threads) and mod_php built from a ZTS PHP, used to test the ZTS build of the distro in apache2handler.
+# The official php:*-apache images are NTS with mpm_prefork, so the module is built here from the PHP sources of the base image.
+ARG PHP_IMAGE=php:8.5-zts
+FROM ${PHP_IMAGE}
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        apache2 apache2-dev apache2-utils procps $PHPIZE_DEPS \
+        libcurl4-openssl-dev libssl-dev zlib1g-dev libonig-dev libxml2-dev libsqlite3-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Same flags as the base image, plus the apache2handler SAPI. Only libphp.so is taken, the php binaries of the base image stay.
+RUN docker-php-source extract \
+    && cd /usr/src/php \
+    && ./configure \
+        --with-config-file-path=/usr/local/etc/php --with-config-file-scan-dir=/usr/local/etc/php/conf.d \
+        --enable-mbstring --enable-mysqlnd --with-curl --with-iconv --with-openssl --with-zlib \
+        --enable-zts --disable-zend-signals --with-apxs2=/usr/bin/apxs \
+    && make -j"$(nproc)" \
+    && cp "$(find . -name libphp.so | head -n 1)" /usr/lib/apache2/modules/libphp.so \
+    && cd / && docker-php-source delete
+
+RUN a2dismod -f mpm_prefork mpm_worker >/dev/null 2>&1 || true; a2enmod mpm_event \
+    && echo 'LoadModule php_module /usr/lib/apache2/modules/libphp.so' > /etc/apache2/mods-available/php.load \
+    && printf '<FilesMatch "\\.php$">\n    SetHandler application/x-httpd-php\n</FilesMatch>\nDirectoryIndex index.php\n' > /etc/apache2/mods-available/php.conf \
+    && a2enmod php \
+    && printf '<IfModule mpm_event_module>\n    StartServers 2\n    ServerLimit 4\n    ThreadLimit 64\n    ThreadsPerChild 25\n    MinSpareThreads 25\n    MaxSpareThreads 75\n    MaxRequestWorkers 100\n    MaxConnectionsPerChild 0\n</IfModule>\n' > /etc/apache2/mods-available/mpm_event.conf \
+    && printf 'ServerName localhost\nErrorLog /tmp/apache_error.log\nLogLevel warn\n' > /etc/apache2/conf-available/otel-test.conf && a2enconf otel-test

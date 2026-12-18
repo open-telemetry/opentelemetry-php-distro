@@ -4,6 +4,8 @@
 #include "LoggerInterface.h"
 #include "transport/HttpTransportAsyncInterface.h"
 
+#include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -14,11 +16,15 @@ class CoordinatorTelemetrySignalsSender : public transport::HttpTransportAsyncIn
 public:
     using sendPayload_t = std::function<bool(std::string const &payload)>;
 
-    CoordinatorTelemetrySignalsSender(std::shared_ptr<LoggerInterface> logger, sendPayload_t sendPayload)
-        : logger_(std::move(logger)), sendPayload_(std::move(sendPayload)) {
+    using queuedMessages_t = std::function<std::size_t()>;
+
+    CoordinatorTelemetrySignalsSender(std::shared_ptr<LoggerInterface> logger, sendPayload_t sendPayload, queuedMessages_t queuedMessages = {})
+        : logger_(std::move(logger)), sendPayload_(std::move(sendPayload)), queuedMessages_(std::move(queuedMessages)) {
     }
 
-    ~CoordinatorTelemetrySignalsSender() = default;
+    ~CoordinatorTelemetrySignalsSender() {
+        logDrops(droppedPayloads_.exchange(0)); // the last burst of drops is reported when the process shuts down
+    }
 
     void initializeConnection(std::string endpointUrl, std::size_t endpointHash, std::string contentType, enpointHeaders_t const &endpointHeaders, std::chrono::milliseconds timeout, std::size_t maxRetries, std::chrono::milliseconds retryDelay, opentelemetry::php::transport::HttpEndpointSSLOptions sslOptions) override;
     void enqueue(std::size_t endpointHash, std::span<std::byte> payload, responseCallback_t callback = {}) override;
@@ -26,7 +32,14 @@ public:
     }
 
 private:
+    void reportDropsIfDue();
+    void logDrops(uint64_t dropped);
+
     std::shared_ptr<LoggerInterface> logger_;
     sendPayload_t sendPayload_;
+    queuedMessages_t queuedMessages_; // how many messages wait in the queue, to tell a full queue from other failures in the report
+    // dropped payloads are reported at most once per second, the queue is full during an overload and a log line per payload would add to it
+    std::atomic<std::uint64_t> droppedPayloads_{0};
+    std::atomic<std::int64_t> lastDropReportMs_{0};
 };
 }

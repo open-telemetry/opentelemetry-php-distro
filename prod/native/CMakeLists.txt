@@ -84,7 +84,13 @@ include(otel_conan_debugsymbols)
 
 otel_array_to_list(${_PROJECT_PROPERTIES_SUPPORTED_PHP_VERSIONS} _supported_php_versions)
 
-message(STATUS "Supported PHP versions ${_supported_php_versions}")
+# Every supported PHP version is built twice: NTS (target suffix: none) and ZTS (suffix: _zts, headers configured with --enable-zts).
+set(_supported_php_nts_versions ${_supported_php_versions})
+foreach(_php_version ${_supported_php_nts_versions})
+    list(APPEND _supported_php_versions ${_php_version}_zts)
+endforeach()
+
+message(STATUS "Supported PHP versions (NTS and ZTS) ${_supported_php_versions}")
 
 FetchContent_Declare(
   OpenTelemetryProto

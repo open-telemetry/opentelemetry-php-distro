@@ -52,31 +52,16 @@ public:
     ~CoordinatorConfigurationProvider() {
     }
 
-    bool triggerUpdateIfChanged() {
-        ELOG_DEBUG(logger_, COORDINATOR, "CoordinatorConfigurationProvider: checking for config updates");
+    // Copies the config files if the revision in shared memory differs from localRevision and moves localRevision to it.
+    // Thread safe: every caller (in ZTS every thread, see CoordinatorConfigurationReader) keeps its own localRevision.
+    bool readIfChanged(uint64_t &localRevision, configFiles_t &configFiles) {
         boost::interprocess::sharable_lock<boost::interprocess::interprocess_upgradable_mutex> lock(sharedData_->mutex);
-        if (sharedData_->configRevision != localConfigRevision_) {
-            localConfigRevision_ = sharedData_->configRevision;
-            configFiles_t configFiles = getConfigurationNoLock();
-            ELOG_DEBUG(logger_, COORDINATOR, "CoordinatorConfigurationProvider: detected config update to revision {}, notifying {} watchers. Config files: {}", localConfigRevision_, configUpdatedWatchers_.num_slots(), configFiles.size());
-
-            configUpdatedWatchers_(configFiles);
-
-            return true;
+        if (sharedData_->configRevision == localRevision) {
+            return false;
         }
-        return false;
-    }
-
-    boost::signals2::connection addConfigUpdateWatcher(configUpdated_t::slot_function_type watcher) {
-        return configUpdatedWatchers_.connect(std::move(watcher));
-    }
-
-    void removeConfigUpdateWatcher(boost::signals2::connection watcher) {
-        watcher.disconnect();
-    }
-
-    void removeAllConfigUpdateWatchers() {
-        configUpdatedWatchers_.disconnect_all_slots();
+        localRevision = sharedData_->configRevision;
+        configFiles = getConfigurationNoLock();
+        return true;
     }
 
     void beginConfigurationFetching() {
@@ -114,9 +99,49 @@ private:
     boost::interprocess::mapped_region region_;
     boost::interprocess::managed_external_buffer managedRegion_;
     SharedData *sharedData_{nullptr};
-    uint64_t localConfigRevision_ = 0;
-    configUpdated_t configUpdatedWatchers_;
 
 };
+
+// Per-thread view of CoordinatorConfigurationProvider. The provider (shared memory) exists once per process, but the config manager that
+// has to be updated belongs to a thread (ZTS), so the last seen revision and the watchers live here, in the thread's globals. A thread is
+// updated only by itself, from triggerUpdateIfChanged(), and its watchers die with it.
+class CoordinatorConfigurationReader {
+public:
+    using configFiles_t = CoordinatorConfigurationProvider::configFiles_t;
+    using configUpdated_t = CoordinatorConfigurationProvider::configUpdated_t;
+
+    CoordinatorConfigurationReader(std::shared_ptr<LoggerInterface> logger, std::shared_ptr<CoordinatorConfigurationProvider> provider) : logger_(std::move(logger)), provider_(std::move(provider)) {
+    }
+
+    bool triggerUpdateIfChanged() {
+        ELOG_DEBUG(logger_, COORDINATOR, "CoordinatorConfigurationReader: checking for config updates");
+        configFiles_t configFiles;
+        if (!provider_->readIfChanged(localConfigRevision_, configFiles)) {
+            return false;
+        }
+        ELOG_DEBUG(logger_, COORDINATOR, "CoordinatorConfigurationReader: detected config update to revision {}, notifying {} watchers. Config files: {}", localConfigRevision_, configUpdatedWatchers_.num_slots(), configFiles.size());
+        configUpdatedWatchers_(configFiles);
+        return true;
+    }
+
+    boost::signals2::connection addConfigUpdateWatcher(configUpdated_t::slot_function_type watcher) {
+        return configUpdatedWatchers_.connect(std::move(watcher));
+    }
+
+    void removeConfigUpdateWatcher(boost::signals2::connection watcher) {
+        watcher.disconnect();
+    }
+
+    void removeAllConfigUpdateWatchers() {
+        configUpdatedWatchers_.disconnect_all_slots();
+    }
+
+private:
+    std::shared_ptr<LoggerInterface> logger_;
+    std::shared_ptr<CoordinatorConfigurationProvider> provider_;
+    uint64_t localConfigRevision_ = 0;
+    configUpdated_t configUpdatedWatchers_;
+};
+
 
 } // namespace opentelemetry::php::coordinator

@@ -81,7 +81,7 @@ case "${SAPI}" in
 esac
 
 if [[ "${PHP_VERSION}" == "8.6" && "${SAPI}" == "fpm" ]]; then
-    # Official php:8.6-fpm images are ZTS-only (unsupported) and there is no own NTS fpm image, see get_nts_php_docker_image()
+    # Official php:8.6-fpm images are ZTS-only, this script tests the NTS build and there is no own NTS fpm image, see get_nts_php_docker_image()
     echo "Skipping: no NTS php-fpm image available for PHP ${PHP_VERSION}"
     exit 0
 fi

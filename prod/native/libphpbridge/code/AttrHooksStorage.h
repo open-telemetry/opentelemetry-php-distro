@@ -9,7 +9,7 @@
 
 namespace opentelemetry::php {
 
-// Per-process singleton mapping a function to the WithSpanMetadata of its #[WithSpan] attribute (attribute-based
+// Per-thread singleton mapping a function to the WithSpanMetadata of its #[WithSpan] attribute (attribute-based
 // instrumentation).
 //
 // The key is the opcodes array of the function together with its class scope, not the name of the class and function
@@ -35,13 +35,13 @@ namespace opentelemetry::php {
 // WithSpanMetadata holds no PHP-owned memory (every field is a deep copy into std::string/std::vector, see
 // WithSpanAttributes.cpp), so clearing is just freeing C++ memory.
 //
-// TODO: ZTS — concurrent store() and find() are not thread-safe.
-//       Add std::shared_mutex when ZTS support is needed (same caveat as
-//       the other per-request storages).
+// ZTS: the instance is thread_local, so no locking is needed. The keys are addresses of per-thread functions (op_arrays,
+// closures) and the storage is cleared at the end of every request, so one thread's request must not see or clear the
+// entries of another thread.
 class AttrHooksStorage {
 public:
     static AttrHooksStorage &getInstance() {
-        static AttrHooksStorage instance_;
+        static thread_local AttrHooksStorage instance_;
         return instance_;
     }
 

@@ -21,7 +21,13 @@ Supported PHP versions: `8.2` to `8.6`.
 - `php-cli`
 - `php-fpm`
 - `php-cgi`/`fcgi`
-- `mod_php` (prefork)
+- `apache2handler` (`mod_php`; the `prefork` MPM, and the threaded `worker` and `event` MPMs with a thread-safe PHP)
+
+## Thread-safe (ZTS) PHP
+
+Both non-thread-safe (NTS) and thread-safe (ZTS) PHP builds are supported, for PHP `8.2` to `8.6`. Every package and image contains a native library for each build type. The loader selects the library that matches the PHP build, so there is nothing to configure. `php -i` shows `Thread Safety => enabled` for a ZTS build.
+
+In a ZTS PHP each thread runs its own requests with its own configuration, and all threads of a process, and all worker processes, send their telemetry through a single coordinator process, as in NTS. See [Limitations](../getting-started/limitations.md#thread-safe-zts-php) for what to keep in mind.
 
 ## Supported operating systems
 

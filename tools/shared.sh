@@ -254,7 +254,7 @@ function build_docker_env_vars_command_line_part () {
 }
 
 # The default official php:8.6 docker images (php:8.6-cli, php:8.6-alpine, ...) are ZTS builds (docker-library/php#1686)
-# and the distro does not support ZTS. NTS images for 8.6 are published as separate variants (php:8.6-nts, php:8.6-nts-alpine),
+# and the scripts that use this function test the NTS build. NTS images for 8.6 are published as separate variants (php:8.6-nts, php:8.6-nts-alpine),
 # they come without php-fpm.
 #
 # Prints the docker image to use for running the distro with the given PHP version.
@@ -276,6 +276,32 @@ function get_nts_php_docker_image() {
             ;;
         *)
             echo "${official_image}"
+            ;;
+    esac
+}
+
+# Prints the docker image to use for running the distro with the given PHP version built as ZTS (thread safe).
+# The official php:8.6-* images are ZTS by default, for the older versions ZTS has its own -zts variants.
+#   $1 - PHP version, dot separated (e.g. 8.5)
+#   $2 - libc: glibc | musl
+function get_zts_php_docker_image() {
+    local PHP_version_dot_separated="${1:?}"
+    local libc="${2:?}"
+
+    case "${PHP_version_dot_separated}" in
+        8.6)
+            if [[ "${libc}" == "musl" ]]; then
+                echo "php:${PHP_version_dot_separated}-alpine"
+            else
+                echo "php:${PHP_version_dot_separated}-cli"
+            fi
+            ;;
+        *)
+            if [[ "${libc}" == "musl" ]]; then
+                echo "php:${PHP_version_dot_separated}-zts-alpine"
+            else
+                echo "php:${PHP_version_dot_separated}-zts"
+            fi
             ;;
     esac
 }
