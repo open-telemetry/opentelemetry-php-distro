@@ -92,6 +92,18 @@ TEST(CoordinatorTelemetrySignalsSenderTest, DropsNotReportedYetAreReportedWhenTh
     EXPECT_NE(sink->lastMessage.find("19 payloads were dropped"), std::string::npos);
 }
 
+TEST(CoordinatorTelemetrySignalsSenderTest, FailedConnectionCommandsAreReportedOncePerSecond) {
+    auto sink = std::make_shared<CountingSink>();
+    auto logger = std::make_shared<Logger>(std::vector<std::shared_ptr<LoggerSinkInterface>>{sink});
+    CoordinatorTelemetrySignalsSender sender(logger, [](std::string const &) { return false; });
+
+    for (int i = 0; i < 100; ++i) {
+        sender.initializeConnection("http://localhost:4318/v1/traces", 1, "application/x-protobuf", {}, 10s, 3, 100ms, {});
+    }
+    EXPECT_EQ(sink->lines.load(), 1);
+    EXPECT_NE(sink->lastMessage.find("Dropping payload"), std::string::npos);
+}
+
 TEST(CoordinatorTelemetrySignalsSenderTest, NothingIsLoggedWhenPayloadsAreSent) {
     auto sink = std::make_shared<CountingSink>();
     auto logger = std::make_shared<Logger>(std::vector<std::shared_ptr<LoggerSinkInterface>>{sink});

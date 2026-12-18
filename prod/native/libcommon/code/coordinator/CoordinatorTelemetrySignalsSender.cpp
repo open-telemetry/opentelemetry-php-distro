@@ -44,7 +44,10 @@ void CoordinatorTelemetrySignalsSender::initializeConnection(std::string endpoin
     }
 
     if (!sendPayload_(serializedCommand)) {
-        ELOG_WARNING(logger_, COORDINATOR, "CoordinatorTelemetrySignalsSender: failed to send EstablishConnectionCommand, endpoint hash: {}", endpointHash);
+        // counted and reported with the other drops, at most once per second: every request can try to establish its connections
+        ELOG_DEBUG(logger_, COORDINATOR, "CoordinatorTelemetrySignalsSender: failed to send EstablishConnectionCommand, endpoint hash: {}", endpointHash);
+        droppedPayloads_.fetch_add(1, std::memory_order_relaxed);
+        reportDropsIfDue();
     }
 }
 
