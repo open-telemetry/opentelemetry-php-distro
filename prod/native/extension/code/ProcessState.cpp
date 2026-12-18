@@ -124,6 +124,20 @@ std::shared_ptr<ProcessState> ProcessState::ensure() {
         }
 
         return std::string(Z_STRVAL_P(val), Z_STRLEN_P(val));
+    },
+    [creatorPid = ::getpid()](std::string_view name) -> std::optional<std::string> {
+        // PHP changes the environment of the process (putenv(), restoring it after a request) from any thread under this lock, getenv() has to take it as well.
+        // The coordinator process is a fork of the creator that must not wait for a lock a thread of the parent could hold: it has no PHP threads and nobody changes its environment.
+        const bool lock = ::getpid() == creatorPid;
+        if (lock) {
+            tsrm_env_lock();
+        }
+        const char *value = ::getenv(std::string(name).c_str());
+        std::optional<std::string> result = value ? std::optional<std::string>(value) : std::nullopt;
+        if (lock) {
+            tsrm_env_unlock();
+        }
+        return result;
     });
 
     // Created before the fork, so that the coordinator process shares it.
@@ -162,10 +176,12 @@ void ProcessState::setSdkEnvironment() {
     if (pidOfLastCheck.load(std::memory_order_relaxed) == currentPid) {
         return;
     }
+    tsrm_env_lock();
     const char *current = ::getenv("OTEL_PHP_AUTOLOAD_ENABLED");
     if (current == nullptr || std::string_view(current) != "true") {
         ::setenv("OTEL_PHP_AUTOLOAD_ENABLED", "true", 1);
     }
+    tsrm_env_unlock();
     pidOfLastCheck.store(currentPid, std::memory_order_release);
 }
 
