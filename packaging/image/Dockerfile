@@ -8,7 +8,7 @@
 ARG LIBC
 
 # Extraction runs on the build platform, so a multi-platform build needs no emulation.
-FROM --platform=${BUILDPLATFORM} debian:trixie-slim AS extract
+FROM --platform=${BUILDPLATFORM} debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747 AS extract
 ARG LIBC
 ARG VERSION
 ARG TARGETARCH
