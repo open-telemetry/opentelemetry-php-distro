@@ -4,7 +4,9 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <sys/wait.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -102,6 +104,32 @@ TEST(CoordinatorTelemetrySignalsSenderTest, FailedConnectionCommandsAreReportedO
     }
     EXPECT_EQ(sink->lines.load(), 1);
     EXPECT_NE(sink->lastMessage.find("Dropping payload"), std::string::npos);
+}
+
+TEST(CoordinatorTelemetrySignalsSenderTest, ForkedProcessDoesNotReportTheDropsOfItsParent) {
+    auto sink = std::make_shared<CountingSink>();
+    auto logger = std::make_shared<Logger>(std::vector<std::shared_ptr<LoggerSinkInterface>>{sink});
+    std::atomic<bool> succeed = false;
+    CoordinatorTelemetrySignalsSender sender(logger, [&](std::string const &) { return succeed.load(); });
+
+    std::vector<std::byte> data(10);
+    for (int i = 0; i < 20; ++i) {
+        sender.enqueue(1, std::span<std::byte>(data));
+    }
+    ASSERT_EQ(sink->lines.load(), 1); // the other 19 drops are not reported yet
+
+    pid_t pid = fork();
+    ASSERT_GE(pid, 0);
+    if (pid == 0) {
+        succeed = true;
+        std::this_thread::sleep_for(1100ms);
+        sender.enqueue(1, std::span<std::byte>(data)); // would report the 19 drops of the parent
+        _exit(sink->lines.load() == 1 ? 0 : 1);
+    }
+    int status = 0;
+    ASSERT_EQ(waitpid(pid, &status, 0), pid);
+    EXPECT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status), 0);
 }
 
 TEST(CoordinatorTelemetrySignalsSenderTest, NothingIsLoggedWhenPayloadsAreSent) {

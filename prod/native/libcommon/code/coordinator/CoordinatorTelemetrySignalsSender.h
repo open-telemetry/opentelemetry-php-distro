@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unistd.h>
 
 namespace opentelemetry::php::coordinator {
 
@@ -23,6 +24,7 @@ public:
     }
 
     ~CoordinatorTelemetrySignalsSender() {
+        resetIfForked();
         logDrops(droppedPayloads_.exchange(0)); // the last burst of drops is reported when the process shuts down
     }
 
@@ -34,6 +36,7 @@ public:
 private:
     void reportDropsIfDue();
     void logDrops(uint64_t dropped);
+    void resetIfForked(); // a forked process starts with the drops it counted itself, not with the ones its parent had not reported yet
 
     std::shared_ptr<LoggerInterface> logger_;
     sendPayload_t sendPayload_;
@@ -41,5 +44,6 @@ private:
     // dropped payloads are reported at most once per second, the queue is full during an overload and a log line per payload would add to it
     std::atomic<std::uint64_t> droppedPayloads_{0};
     std::atomic<std::int64_t> lastDropReportMs_{0};
+    std::atomic<pid_t> ownerPid_{::getpid()};
 };
 }

@@ -46,6 +46,7 @@ void CoordinatorTelemetrySignalsSender::initializeConnection(std::string endpoin
     if (!sendPayload_(serializedCommand)) {
         // counted and reported with the other drops, at most once per second: every request can try to establish its connections
         ELOG_DEBUG(logger_, COORDINATOR, "CoordinatorTelemetrySignalsSender: failed to send EstablishConnectionCommand, endpoint hash: {}", endpointHash);
+        resetIfForked();
         droppedPayloads_.fetch_add(1, std::memory_order_relaxed);
         reportDropsIfDue();
     }
@@ -68,11 +69,21 @@ void CoordinatorTelemetrySignalsSender::enqueue(uint64_t endpointHash, std::span
         return;
     }
 
+    resetIfForked();
     if (!sendPayload_(serializedCommand)) {
         droppedPayloads_.fetch_add(1, std::memory_order_relaxed);
         reportDropsIfDue();
     } else if (droppedPayloads_.load(std::memory_order_relaxed) != 0) {
         reportDropsIfDue(); // the drops at the end of a burst are reported by the next payload that goes through
+    }
+}
+
+void CoordinatorTelemetrySignalsSender::resetIfForked() {
+    const pid_t pid = ::getpid();
+    auto owner = ownerPid_.load(std::memory_order_relaxed);
+    if (owner != pid && ownerPid_.compare_exchange_strong(owner, pid)) {
+        droppedPayloads_.store(0);
+        lastDropReportMs_.store(0);
     }
 }
 
