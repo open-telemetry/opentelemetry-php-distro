@@ -80,10 +80,18 @@ void CoordinatorTelemetrySignalsSender::enqueue(uint64_t endpointHash, std::span
 
 void CoordinatorTelemetrySignalsSender::resetIfForked() {
     const pid_t pid = ::getpid();
-    auto owner = ownerPid_.load(std::memory_order_relaxed);
-    if (owner != pid && ownerPid_.compare_exchange_strong(owner, pid)) {
+    if (readyPid_.load(std::memory_order_acquire) == pid) {
+        return;
+    }
+    auto claimed = claimedPid_.load();
+    if (claimed != pid && claimedPid_.compare_exchange_strong(claimed, pid)) {
         droppedPayloads_.store(0);
         lastDropReportMs_.store(0);
+        readyPid_.store(pid, std::memory_order_release);
+        return;
+    }
+    while (readyPid_.load(std::memory_order_acquire) != pid) {
+        std::this_thread::yield();
     }
 }
 

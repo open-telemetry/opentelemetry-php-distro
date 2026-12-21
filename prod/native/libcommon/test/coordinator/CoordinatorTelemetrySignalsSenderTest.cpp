@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -125,6 +126,70 @@ TEST(CoordinatorTelemetrySignalsSenderTest, ForkedProcessDoesNotReportTheDropsOf
         std::this_thread::sleep_for(1100ms);
         sender.enqueue(1, std::span<std::byte>(data)); // would report the 19 drops of the parent
         _exit(sink->lines.load() == 1 ? 0 : 1);
+    }
+    int status = 0;
+    ASSERT_EQ(waitpid(pid, &status, 0), pid);
+    EXPECT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+namespace {
+// adds up the numbers of dropped payloads from the report lines, safe to call from many threads
+class DropSumSink : public LoggerSinkInterface {
+public:
+    LogLevel getLevel() const override {
+        return LogLevel::logLevel_warning;
+    }
+    void setLevel(LogLevel) override {
+    }
+    void writeLog(std::string const &, std::string_view message, std::string_view, std::string_view, std::string_view) const override {
+        auto const end = message.find(" payloads were dropped");
+        if (end == std::string_view::npos) {
+            return;
+        }
+        auto begin = message.rfind(' ', end - 1);
+        total += std::stoull(std::string(message.substr(begin + 1, end - begin - 1)));
+    }
+    mutable std::atomic<std::uint64_t> total{0};
+};
+} // namespace
+
+TEST(CoordinatorTelemetrySignalsSenderTest, ThreadsOfAForkedProcessCountAllTheirDrops) {
+    auto sink = std::make_shared<DropSumSink>();
+    auto logger = std::make_shared<Logger>(std::vector<std::shared_ptr<LoggerSinkInterface>>{sink});
+    auto sender = std::make_unique<CoordinatorTelemetrySignalsSender>(logger, [](std::string const &) { return false; });
+
+    std::vector<std::byte> data(10);
+    for (int i = 0; i < 20; ++i) {
+        sender->enqueue(1, std::span<std::byte>(data));
+    }
+    const auto parentTotal = sink->total.load();
+    ASSERT_EQ(parentTotal, 1u); // only the first drop is reported, 19 wait for the next report
+
+    pid_t pid = fork();
+    ASSERT_GE(pid, 0);
+    if (pid == 0) {
+        constexpr int threads = 8;
+        constexpr int perThread = 200;
+        std::atomic<bool> go = false;
+        std::vector<std::thread> workers;
+        for (int t = 0; t < threads; ++t) {
+            workers.emplace_back([&] {
+                std::vector<std::byte> payload(10);
+                while (!go.load()) {
+                }
+                for (int i = 0; i < perThread; ++i) {
+                    sender->enqueue(1, std::span<std::byte>(payload));
+                }
+            });
+        }
+        go = true;
+        for (auto &w : workers) {
+            w.join();
+        }
+        sender.reset(); // reports what is left
+        // the drops of the parent that were not reported are not counted, the ones of this process are counted all
+        _exit(sink->total.load() - parentTotal == threads * perThread ? 0 : 1);
     }
     int status = 0;
     ASSERT_EQ(waitpid(pid, &status, 0), pid);
