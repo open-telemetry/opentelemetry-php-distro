@@ -30,7 +30,8 @@ void otel_observer_error_cb(int type, zend_string *error_filename, uint32_t erro
     std::string_view msg = message && ZSTR_VAL(message) ? std::string_view{ZSTR_VAL(message), ZSTR_LEN(message)} : std::string_view{};
 
     ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "otel_observer_error_cb type: {}, fn: {}:{}, msg: {} ED: {}", type, fileName, error_lineno, msg, static_cast<void const *>(EG(current_execute_data)));
-    static bool errorHandling = false;
+    // reentrancy guard, per thread (ZTS)
+    static thread_local bool errorHandling = false;
     if (errorHandling) {
         ELOG_WARNING(OTEL_G(globals)->logger_, HOOKS, "otel_observer_error_cb detected error handler loop, skipping error handler");
         return;
@@ -60,7 +61,27 @@ void otel_observer_error_cb(int type, zend_string *error_filename, uint32_t erro
     errorHandling = false;
 }
 
+// The hooks of zend_execute_internal and zend_interrupt_function are process-wide: once any thread has inferred spans enabled they are installed for all threads.
+// In ZTS a thread that has inferred spans disabled in its own configuration must not be affected, so its calls go straight to the original functions.
+#ifdef ZTS
+static bool isInferredSpansEnabledForThisThread() {
+    auto globals = OTEL_G(globals);
+    return globals && globals->config_ && globals->config_->get().inferred_spans_enabled;
+}
+#else
+static bool isInferredSpansEnabledForThisThread() {
+    return true;
+}
+#endif
+
 static void otel_interrupt_function(zend_execute_data *execute_data) {
+    if (!isInferredSpansEnabledForThisThread()) {
+        if (Hooking::getInstance().getOriginalZendInterruptFunction()) {
+            Hooking::getInstance().getOriginalZendInterruptFunction()(execute_data);
+        }
+        return;
+    }
+
     ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "{}: interrupt", __FUNCTION__);
 
     OTEL_G(globals)->inferredSpans_->attachBacktraceIfInterrupted();
@@ -77,6 +98,15 @@ static void otel_interrupt_function(zend_execute_data *execute_data) {
 }
 
 static void otel_execute_internal(INTERNAL_FUNCTION_PARAMETERS) {
+    if (!isInferredSpansEnabledForThisThread()) {
+        if (Hooking::getInstance().getOriginalExecuteInternal()) {
+            Hooking::getInstance().getOriginalExecuteInternal()(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+        } else {
+            execute_internal(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+        }
+        return;
+    }
+
     zend_try {
         if (Hooking::getInstance().getOriginalExecuteInternal()) {
             Hooking::getInstance().getOriginalExecuteInternal()(INTERNAL_FUNCTION_PARAM_PASSTHRU);
@@ -117,13 +147,21 @@ static zend_op_array *otel_compile_file(zend_file_handle *file_handle, int type)
 }
 
 void Hooking::enableInferredSpansHooks() {
-    if (inferredSpansHooksInstalled_) {
+    if (inferredSpansHooksInstalled_.load(std::memory_order_acquire)) {
         return;
     }
-    ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "Hooked into zend_execute_internal and zend_interrupt_function");
-    zend_execute_internal = otel_execute_internal;
-    zend_interrupt_function = otel_interrupt_function;
-    inferredSpansHooksInstalled_ = true;
+
+    std::lock_guard<std::mutex> lock(inferredSpansHooksMutex_);
+    if (!inferredSpansHooksInstalled_.load(std::memory_order_relaxed)) {
+        ELOG_DEBUG(OTEL_G(globals)->logger_, HOOKS, "Hooked into zend_execute_internal and zend_interrupt_function");
+        // This can run in RINIT while other threads execute PHP (inferred spans enabled later, e.g. by remote configuration). The engine reads these plain pointers without synchronization, which is formally a data race.
+        // The pointers change once, from the original value to our hook, and the aligned pointer store is atomic on x86-64 and arm64 (the latter is not tested), so a reader sees the old or the new value; the atomic store avoids a torn one.
+        auto *const executeInternalHook = &otel_execute_internal;
+        auto *const interruptFunctionHook = &otel_interrupt_function;
+        __atomic_store(&zend_execute_internal, &executeInternalHook, __ATOMIC_RELEASE);
+        __atomic_store(&zend_interrupt_function, &interruptFunctionHook, __ATOMIC_RELEASE);
+        inferredSpansHooksInstalled_.store(true, std::memory_order_release);
+    }
 }
 
 void Hooking::replaceHooks(bool enableInferredSpansHook, bool enableDepenecyAutoloaderGuard) {

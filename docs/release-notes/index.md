@@ -1,3 +1,14 @@
+## Unreleased
+
+### What's changed
+
+- feat: support thread-safe (ZTS) PHP, for example Apache with the `event` or `worker` MPM. Every package contains libraries for both non-thread-safe and thread-safe PHP. See [Thread-safe (ZTS) PHP](https://github.com/open-telemetry/opentelemetry-php-distro/blob/main/docs/reference/supported-technologies.md#thread-safe-zts-php). (#189)
+- feat: add the `OTEL_PHP_COORDINATOR_QUEUE_SEND_TIMEOUT` option (default `0`, no waiting). (#189)
+- feat: the queue to the coordinator process holds 1000 messages instead of 100, for both non-thread-safe and thread-safe PHP. It uses about 4 MB of shared memory, allocated once per server (not per worker), and loses less telemetry under heavy load. (#189)
+- fix: telemetry that does not fit in the full queue to the coordinator is no longer dropped silently, a `Dropping payload` warning with the number of dropped payloads is logged, at most once per second. (#189)
+- fix: the default of `OTEL_PHP_MAX_SEND_QUEUE_SIZE` is `2MB` as documented (it was about 17% higher). (#189)
+- fix: the `phpinfo()` section of the diagnostic file has the format of the SAPI (HTML for web servers, text for the CLI). (#189)
+
 ## 0.9.2
 
 ### This release is based on the following OpenTelemetry PHP packages:

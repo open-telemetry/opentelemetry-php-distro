@@ -7,6 +7,9 @@
 namespace opentelemetry::php::config {
 
 std::optional<std::string> OptionValueProvider::getEnvironmentOptionValue(std::string_view name) {
+    if (readEnvValue_) {
+        return readEnvValue_(name);
+    }
     auto envValue = std::getenv(std::string(name).c_str());
     if (!envValue) {
         return std::nullopt;

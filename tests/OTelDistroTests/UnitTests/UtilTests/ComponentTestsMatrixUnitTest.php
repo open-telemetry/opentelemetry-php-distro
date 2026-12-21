@@ -113,12 +113,28 @@ final class ComponentTestsMatrixUnitTest extends TestCaseBase
     /**
      * @return iterable<string>
      */
+    private static function generateRowsToTestZts(): iterable
+    {
+        $kinds = OTelDistroProjectProperties::singletonInstance()->testAppCodeHostKindsShortNames;
+        $groups = OTelDistroProjectProperties::singletonInstance()->testGroupsShortNames;
+
+        $phpVersion = OTelDistroProjectProperties::singletonInstance()->getHighestSupportedPhpVersion();
+        yield "{$phpVersion->asDotSeparated()},apk,$kinds[0],$groups[0],OTEL_PHP_TESTS_PHP_ZTS=true";
+
+        $phpVersion = OTelDistroProjectProperties::singletonInstance()->getLowestSupportedPhpVersion();
+        yield "{$phpVersion->asDotSeparated()},deb,$kinds[1],$groups[0],OTEL_PHP_TESTS_PHP_ZTS=true";
+    }
+
+    /**
+     * @return iterable<string>
+     */
     private static function generateExpectedMatrix(): iterable
     {
         yield from self::generateRowsToTestAllPhpVersionsWithOnePackageType();
         yield from self::generateRowsToTestHighestSupportedPhpVersionWithOtherPackageTypes();
 
         yield from self::generateRowsToTestSpecialUseCases();
+        yield from self::generateRowsToTestZts();
     }
 
     /**

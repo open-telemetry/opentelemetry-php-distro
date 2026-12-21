@@ -1,6 +1,10 @@
 #pragma once
 
 namespace opentelemetry::php {
-    void moduleInit( int moduleType, int moduleNumber );
-    void moduleShutdown( int moduleType, int moduleNumber );
+    // MINIT: once per process
+    void processStartup( int moduleType, int moduleNumber );
+    // per thread, idempotent: MINIT (main thread) and RINIT (other threads in ZTS)
+    void threadStartup();
+    // MSHUTDOWN: once per process
+    void processShutdown( int moduleType, int moduleNumber );
 } // namespace opentelemetry::php

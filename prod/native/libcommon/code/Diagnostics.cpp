@@ -58,7 +58,7 @@ static void getDiagnosticInformation(std::ostream &out, opentelemetry::php::PhpB
     }
 
     out << std::setfill(detail::separator) << std::setw(detail::separatorWidth) << detail::separator << std::endl << std::endl;
-    out << "phpinfo() output:" << std::endl;
+    out << "phpinfo() output (HTML in web SAPIs):" << std::endl;
     out << std::setfill(detail::separator) << std::setw(detail::separatorWidth) << detail::separator << std::endl;
     out << bridge.getPhpInfo() << std::endl;
 

@@ -1,4 +1,6 @@
 #include "Logger.h"
+
+#include <thread>
 #include "CommonUtils.h"
 
 #include <chrono>
@@ -13,23 +15,34 @@ namespace opentelemetry::php {
 using namespace std::string_literals;
 
 void Logger::setLogFeatures(std::unordered_map<opentelemetry::php::LogFeature, LogLevel> features) {
-    features_ = std::move(features);
+    std::lock_guard<std::mutex> lock(updateMutex_);
+    // Called on the start of every thread: the snapshots are kept for good, so an already known set of features is reused instead of adding another one
+    for (auto const &known : retainedFeatures_) {
+        if (*known == features) {
+            features_.store(known.get(), std::memory_order_release);
+            return;
+        }
+    }
+    auto newFeatures = std::make_shared<const features_t>(std::move(features));
+    retainedFeatures_.push_back(newFeatures);
+    features_.store(newFeatures.get(), std::memory_order_release);
 }
 
 bool Logger::doesFeatureMeetsLevelCondition(LogLevel level, LogFeature feature) const {
-    if (features_.empty()) {
+    auto const *features = features_.load(std::memory_order_acquire);
+    if (!features || features->empty()) {
         return doesMeetsLevelCondition(level);
     }
 
     {
-        auto found = features_.find(feature);
-        if (found != std::end(features_)) {
+        auto found = features->find(feature);
+        if (found != std::end(*features)) {
             return level <= found->second;
         }
     }
 
-    auto found = features_.find(LogFeature::ALL);
-    if (found != std::end(features_)) {
+    auto found = features->find(LogFeature::ALL);
+    if (found != std::end(*features)) {
         return level <= found->second;
     }
 
@@ -38,7 +51,8 @@ bool Logger::doesFeatureMeetsLevelCondition(LogLevel level, LogFeature feature) 
 
 LogLevel Logger::getMaxLogLevel() const {
     auto maxLevel = LogLevel::logLevel_off;
-    for (auto const &sink : sinks_) {
+    auto const *sinks = sinks_.load(std::memory_order_acquire);
+    for (auto const &sink : *sinks) {
         maxLevel = std::max(sink->getLevel(), maxLevel);
     }
     return maxLevel;
@@ -46,18 +60,63 @@ LogLevel Logger::getMaxLogLevel() const {
 
 bool Logger::doesMeetsLevelCondition(LogLevel level) const {
     auto maxLevel = LogLevel::logLevel_off;
-    for (auto const &sink : sinks_) {
+    auto const *sinks = sinks_.load(std::memory_order_acquire);
+    for (auto const &sink : *sinks) {
         maxLevel = std::max(sink->getLevel(), maxLevel);
     }
     return level <= maxLevel;
 }
 
+void Logger::beginWrite() const {
+    // sequentially consistent: this and prefork() are a store/load handshake (each side writes its variable, then reads the other one), weaker orderings allow both to miss each other
+    for (;;) {
+        while (forkInProgress_.load()) {
+            std::this_thread::yield();
+        }
+        writesInProgress_.fetch_add(1);
+        if (!forkInProgress_.load()) {
+            return;
+        }
+        writesInProgress_.fetch_sub(1); // a fork started in between
+    }
+}
+
+void Logger::prefork() {
+    updateMutex_.lock();
+    forkInProgress_.store(true);
+    while (writesInProgress_.load() != 0) {
+        std::this_thread::yield();
+    }
+    for (auto const &sink : *sinks_.load(std::memory_order_acquire)) {
+        sink->lockForFork();
+    }
+}
+
+void Logger::postfork(bool child) {
+    auto const *sinks = sinks_.load(std::memory_order_acquire);
+    for (auto it = sinks->rbegin(); it != sinks->rend(); ++it) {
+        (*it)->unlockAfterFork();
+    }
+    if (child) {
+        // a writer that backed out of beginWrite() can have the counter raised for a moment when fork() happens; its thread does not exist in the child
+        writesInProgress_.store(0);
+    }
+    forkInProgress_.store(false);
+    updateMutex_.unlock();
+}
+
 void Logger::attachSink(std::shared_ptr<LoggerSinkInterface> sink) {
-    std::lock_guard<SpinLock> lock(spinLock_);
-    sinks_.emplace_back(std::move(sink));
+    std::lock_guard<std::mutex> lock(updateMutex_);
+    auto sinks = std::make_shared<sinks_t>(*sinks_.load(std::memory_order_acquire));
+    sinks->emplace_back(std::move(sink));
+    retained_.push_back(sinks);
+    sinks_.store(sinks.get(), std::memory_order_release);
 }
 
 void Logger::printf(LogLevel level, const char *format, ...) const {
+    // opened before the time is formatted (gmtime_r takes a libc lock): prefork() waits for this thread, so a child cannot inherit that lock held
+    WriteScope writeScope(*this);
+
     va_list args;
     va_start(args, format);
     auto msg = opentelemetry::utils::stringVPrintf(format, args);
@@ -87,8 +146,7 @@ void Logger::printf(LogLevel level, const char *format, ...) const {
     auto processSv = outputSv.substr(indexOfProcessData, indexOfLogLevel - indexOfProcessData);
     auto levelSv = outputSv.substr(indexOfLogLevel + 1, indexOfMessage - indexOfLogLevel - 2);
 
-    std::lock_guard<SpinLock> lock(spinLock_);
-    for (auto const &sink : sinks_) {
+    for (auto const &sink : *sinks_.load(std::memory_order_acquire)) {
         if (sink->getLevel() < level) {
             continue;
         }
@@ -97,6 +155,8 @@ void Logger::printf(LogLevel level, const char *format, ...) const {
 }
 
 void Logger::log(LogLevel level, const std::string &message) const {
+    WriteScope writeScope(*this); // see printf()
+
     std::string output = "[OTEL] "s;
     output.append(getFormattedTime());
     output.append(" ");
@@ -121,8 +181,7 @@ void Logger::log(LogLevel level, const std::string &message) const {
     auto processSv = outputSv.substr(indexOfProcessData, indexOfLogLevel - indexOfProcessData);
     auto levelSv = outputSv.substr(indexOfLogLevel + 1, indexOfMessage - indexOfLogLevel - 2);
 
-    std::lock_guard<SpinLock> lock(spinLock_);
-    for (auto const &sink : sinks_) {
+    for (auto const &sink : *sinks_.load(std::memory_order_acquire)) {
         if (sink->getLevel() < level) {
             continue;
         }
@@ -192,16 +251,24 @@ void LoggerSinkFile::setLevel(LogLevel level) {
 
 
 void LoggerSinkFile::writeLog(std::string const &formattedOutput, std::string_view message, std::string_view time, std::string_view level, std::string_view process) const {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (fd_ < 0) {
         return;
     }
-    // mt-safe (multithread)
     [[maybe_unused]] auto rv = ::write(fd_, formattedOutput.c_str(), formattedOutput.length());
+}
+
+void LoggerSinkFile::lockForFork() {
+    mutex_.lock();
+}
+
+void LoggerSinkFile::unlockAfterFork() {
+    mutex_.unlock();
 }
 
 //TODO note, in case of fork each worker can have different fd (and different log name) opened. Consided shm sync.
 bool LoggerSinkFile::reopen(std::string fileName) {
-    std::lock_guard<SpinLock> lock(spinLock_);
+    std::lock_guard<std::mutex> lock(mutex_);
 
     if (openedFilePath_ == fileName) {
         return true;

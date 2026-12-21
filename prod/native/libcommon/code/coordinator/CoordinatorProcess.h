@@ -18,6 +18,7 @@
 namespace opentelemetry::php {
 class ConfigurationManager;
 class ConfigurationStorage;
+class SharedMemoryState;
 struct ConfigurationSnapshot;
 class ResourceDetector;
 namespace config {
@@ -58,6 +59,11 @@ public:
     void prefork() final;
     void postfork([[maybe_unused]] bool child) final;
 
+    // The coordinator also finishes (once its workers are gone) when the module of the process that forked it has shut down
+    void setSharedMemoryState(std::shared_ptr<SharedMemoryState> sharedMemory) {
+        sharedMemory_ = std::move(sharedMemory);
+    }
+
     void start() {
         coordinatorLoop();
     }
@@ -68,8 +74,10 @@ private:
 
 private:
     std::atomic_bool working_ = true;
+    std::atomic_bool stopRequested_ = false;
     int processId_;
     int parentProcessId_;
+    std::shared_ptr<SharedMemoryState> sharedMemory_;
     std::shared_ptr<LoggerInterface> logger_;
 
     std::shared_ptr<ConfigurationManager> configManager_;
