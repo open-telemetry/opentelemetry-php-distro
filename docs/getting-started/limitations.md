@@ -16,7 +16,8 @@ With a thread-safe PHP (for example Apache with the `event` or `worker` MPM, or 
 
 - All threads of all processes send their telemetry to one coordinator process through a queue with a limited size. When the queue is full, the data that does not fit is dropped, which is reported as a warning in the distro log (`Dropping payload`, at most once per second with the number of payloads dropped since the previous warning). Heavy bursts of requests can therefore lose some telemetry. `OTEL_PHP_COORDINATOR_QUEUE_SEND_TIMEOUT` makes the application wait for room in the queue, which loses less data but delays the application. See [Configuration](../reference/configuration.md).
 - The distro log settings (log levels, log features and the log file) are shared by all threads of a process. If threads of one process are configured differently, for example by different virtual hosts, the setting applied last wins for all of them. The same applies to `OTEL_PHP_COORDINATOR_QUEUE_SEND_TIMEOUT`.
-- With inferred spans enabled, every thread that runs a request with inferred spans enabled gets its own sampling thread. The inferred spans hooks are installed once per process, and a thread with inferred spans disabled does not run them. When inferred spans get enabled after the start (for example by remote configuration), the hooks are installed while other threads may be running PHP code. The engine reads the hook pointers without synchronization; this was not observed to cause problems in tests on x86-64 and was not tested on arm64.
+- With inferred spans enabled, every thread that runs a request gets its own sampling thread. Enabling inferred spans while the application is already running, for example by remote configuration, is the least tested case with threads: it did not cause problems in tests on x86-64 and was not tested on arm64.
+- The `arm64` packages contain the thread-safe (ZTS) libraries, but they are not covered by the automated tests yet.
 
 ## `xdebug`
 
