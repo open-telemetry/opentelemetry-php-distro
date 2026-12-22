@@ -11,6 +11,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace opentelemetry::php {
@@ -86,6 +87,13 @@ private:
         return SUCCESS;
     }
 
+    // Original RINIT of modules which we replaced with noopRinit. It is kept for the whole life of the process (not cleared in reset()),
+    // because a module entry can outlive the module registry.
+    static std::unordered_map<zend_module_entry *, rinitFunc_t> &originalRinits() {
+        static std::unordered_map<zend_module_entry *, rinitFunc_t> map;
+        return map;
+    }
+
     static std::string toLower(std::string_view s) {
         std::string result(s);
         std::transform(result.begin(), result.end(), result.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -114,6 +122,7 @@ private:
         std::vector<Entry> found;
         found.reserve(wanted.size());
         std::vector<size_t> foundWantedIndex;
+        std::vector<bool> matched(wanted.size(), false);
 
         bool afterUs = false;
         zval *zv;
@@ -128,17 +137,37 @@ private:
             if (it == wanted.end()) {
                 continue;
             }
+            matched[static_cast<size_t>(it - wanted.begin())] = true;
             if (!afterUs) {
                 ELOGF_DEBUG(log_, REQUEST, "Module '%s' is registered before us, its RINIT already runs earlier", module->name);
                 continue;
             }
             if (!module->request_startup_func) {
+                ELOGF_DEBUG(log_, REQUEST, "Module '%s' has no RINIT", module->name);
                 continue;
             }
-            found.push_back({module, module->request_startup_func});
+            auto original = module->request_startup_func;
+            if (original == noopRinit) {
+                // The module entry outlived the previous startup of PHP (f.e. graceful restart of Apache), our replacement is still there.
+                auto known = originalRinits().find(module);
+                if (known == originalRinits().end()) {
+                    ELOGF_WARNING(log_, REQUEST, "Unable to find the original RINIT of module '%s', it will not be called before our RINIT", module->name);
+                    continue;
+                }
+                original = known->second;
+            } else {
+                originalRinits()[module] = original;
+            }
+            found.push_back({module, original});
             foundWantedIndex.push_back(static_cast<size_t>(it - wanted.begin()));
         }
         ZEND_HASH_FOREACH_END();
+
+        for (size_t i = 0; i < wanted.size(); ++i) {
+            if (!matched[i]) {
+                ELOGF_INFO(log_, REQUEST, "Module '%s' from the list of modules to call RINIT of before our RINIT is not loaded (use the name from [PHP Modules] section of 'php -m')", wanted[i].c_str());
+            }
+        }
 
         // keep the order from the configured list
         std::vector<size_t> order(found.size());

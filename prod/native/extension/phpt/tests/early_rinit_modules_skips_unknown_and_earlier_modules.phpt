@@ -23,10 +23,12 @@ $log = file_exists($logFile) ? file_get_contents($logFile) : '';
 phptAssertSame('\OpenTelemetry\Distro\is_enabled()', \OpenTelemetry\Distro\is_enabled(), true);
 
 echo "registered before us logged: ", substr_count($log, "Module 'standard' is registered before us"), "\n";
-echo "called before our RINIT logged: ", substr_count($log, 'before our RINIT'), "\n";
+echo "not loaded logged: ", substr_count($log, "Module 'not_loaded_module' from the list"), "\n";
+echo "called before our RINIT logged: ", substr_count($log, 'Calling RINIT of module'), "\n";
 echo 'Test completed';
 ?>
 --EXPECT--
 registered before us logged: 1
+not loaded logged: 1
 called before our RINIT logged: 0
 Test completed

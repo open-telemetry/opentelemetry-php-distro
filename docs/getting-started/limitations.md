@@ -16,7 +16,7 @@ Running with `xdebug` is not recommended in production and may cause stability o
 
 ## ionCube Loader
 
-When the ionCube Loader is loaded, PHP can abort with `zend_mm_heap corrupted` at the start of every request. To work around it, set `OTEL_PHP_EARLY_RINIT_MODULES=ionCube Loader` (or `opentelemetry_distro.early_rinit_modules=ionCube Loader` in `php.ini`). Use the name listed under `[PHP Modules]` in `php -m` (`ionCube Loader`), not the one under `[Zend Modules]` (`the ionCube PHP Loader`). The option is experimental, see [Configuration](../reference/configuration.md#supportability).
+When the ionCube Loader is loaded, PHP can abort with `zend_mm_heap corrupted` at the start of every request. To work around it, set `opentelemetry_distro.early_rinit_modules=ionCube Loader` in `php.ini` (or `OTEL_PHP_EARLY_RINIT_MODULES=ionCube Loader` in the environment of the PHP process). The option is read when PHP starts, so it cannot be set with PHP-FPM pool `env[...]` or Apache `SetEnv`. Use the name listed under `[PHP Modules]` in `php -m` (`ionCube Loader`), not the one under `[Zend Modules]` (`the ionCube PHP Loader`). The option is experimental, see [Configuration](../reference/configuration.md#supportability).
 
 ## File-based configuration (`OTEL_CONFIG_FILE`)
 
