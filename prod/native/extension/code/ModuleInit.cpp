@@ -50,7 +50,7 @@ void logStartupPreamble(opentelemetry::php::LoggerInterface *logger) {
 }
 
 void moduleInit(int moduleType, int moduleNumber) {
-    opentelemetry::php::EarlyModuleRinit::getInstance().reset();
+    opentelemetry::php::EarlyModuleRinit::getInstance().restoreReplacedRinits(OTEL_GL(logger_));
 
     auto const &sapi = *OTEL_G(globals)->sapi_;
     auto globals = OTEL_G(globals);

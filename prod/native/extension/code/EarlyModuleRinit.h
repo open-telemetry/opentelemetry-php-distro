@@ -29,6 +29,20 @@ public:
         return instance;
     }
 
+    // To be called at the very beginning of MINIT, before any early return (also when the distro is disabled or the SAPI is not
+    // supported). A module entry can outlive a restart of PHP in the same process (f.e. graceful restart of Apache with mod_php,
+    // the library stays loaded) and still has our no-op in request_startup_func. It is put back in zend_post_startup_cb, when
+    // the module registry is complete and its pointers are valid (they may be dangling at MSHUTDOWN, the modules registered after
+    // ours are destroyed before ours). Also forgets everything saved in the previous startup.
+    void restoreReplacedRinits(std::shared_ptr<LoggerInterface> log) {
+        reset();
+        if (originalRinits().empty()) {
+            return;
+        }
+        log_ = std::move(log);
+        installPostStartupCb();
+    }
+
     // To be called in MINIT. Modules of zend extensions are registered after all MINITs, so the lookup is done
     // later, in zend_post_startup_cb (the same hook OPcache uses), which PHP calls after all extensions are started.
     // moduleNames: comma separated list of module names, empty means the feature is disabled
@@ -39,19 +53,16 @@ public:
         moduleNames_ = std::move(moduleNames);
         ourModuleName_ = toLower(ourModuleName);
         log_ = std::move(log);
-
-        previousPostStartupCb_ = zend_post_startup_cb;
-        zend_post_startup_cb = &EarlyModuleRinit::postStartupCb;
+        installPostStartupCb();
     }
 
-    // Forgets everything saved so far. The pointers point into the module registry that PHP rebuilds on each startup
-    // (f.e. a graceful restart of Apache with mod_php keeps this library loaded). To be called at the very beginning
-    // of MINIT, before any early return, and in MSHUTDOWN.
+    // Forgets the state of the current startup, to be called in MSHUTDOWN. It does not touch the module entries.
     void reset() {
         entries_.clear();
         moduleNames_.clear();
         ourModuleName_.clear();
         previousPostStartupCb_ = nullptr;
+        postStartupCbInstalled_ = false;
         log_.reset();
     }
 
@@ -77,6 +88,15 @@ private:
         rinitFunc_t originalRinit;
     };
 
+    void installPostStartupCb() {
+        if (postStartupCbInstalled_) {
+            return;
+        }
+        previousPostStartupCb_ = zend_post_startup_cb;
+        zend_post_startup_cb = &EarlyModuleRinit::postStartupCb;
+        postStartupCbInstalled_ = true;
+    }
+
     static zend_result postStartupCb() {
         auto &self = getInstance();
         self.resolve();
@@ -88,7 +108,7 @@ private:
     }
 
     // Original RINIT of modules which we replaced with noopRinit. It is kept for the whole life of the process (not cleared in reset()),
-    // because a module entry can outlive the module registry.
+    // because a module entry can outlive a restart of PHP and we have to put the original RINIT back then.
     static std::unordered_map<zend_module_entry *, rinitFunc_t> &originalRinits() {
         static std::unordered_map<zend_module_entry *, rinitFunc_t> map;
         return map;
@@ -117,7 +137,26 @@ private:
         return names;
     }
 
+    // Puts back the original RINIT in modules which still have our no-op from the previous startup of PHP in this process.
+    void restoreStaleReplacements() {
+        zval *zv;
+        ZEND_HASH_FOREACH_VAL(&module_registry, zv) {
+            auto *module = static_cast<zend_module_entry *>(Z_PTR_P(zv));
+            if (module->request_startup_func != noopRinit) {
+                continue;
+            }
+            auto known = originalRinits().find(module);
+            if (known != originalRinits().end()) {
+                module->request_startup_func = known->second;
+                ELOGF_DEBUG(log_, REQUEST, "Restored RINIT of module '%s' replaced before the restart of PHP", module->name);
+            }
+        }
+        ZEND_HASH_FOREACH_END();
+    }
+
     void resolve() {
+        restoreStaleReplacements();
+
         auto wanted = parseNames(moduleNames_);
         std::vector<Entry> found;
         found.reserve(wanted.size());
@@ -147,17 +186,7 @@ private:
                 continue;
             }
             auto original = module->request_startup_func;
-            if (original == noopRinit) {
-                // The module entry outlived the previous startup of PHP (f.e. graceful restart of Apache), our replacement is still there.
-                auto known = originalRinits().find(module);
-                if (known == originalRinits().end()) {
-                    ELOGF_WARNING(log_, REQUEST, "Unable to find the original RINIT of module '%s', it will not be called before our RINIT", module->name);
-                    continue;
-                }
-                original = known->second;
-            } else {
-                originalRinits()[module] = original;
-            }
+            originalRinits()[module] = original;
             found.push_back({module, original});
             foundWantedIndex.push_back(static_cast<size_t>(it - wanted.begin()));
         }
@@ -187,6 +216,7 @@ private:
     std::string ourModuleName_;
     std::shared_ptr<LoggerInterface> log_;
     zend_result (*previousPostStartupCb_)(void) = nullptr;
+    bool postStartupCbInstalled_ = false;
     std::vector<Entry> entries_;
 };
 
