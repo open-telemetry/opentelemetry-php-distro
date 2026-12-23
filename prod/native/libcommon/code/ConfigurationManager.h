@@ -90,6 +90,7 @@ private:
     std::map<std::string, OptionMetadata> options_ = {
         BUILD_OTEL_PHP_OPTION_METADATA(OTEL_PHP_BOOTSTRAP_PHP_PART_FILE, OptionMetadata::type::string, false),
         BUILD_OTEL_PHP_OPTION_METADATA(OTEL_PHP_ENABLED, OptionMetadata::type::boolean, false),
+        BUILD_OTEL_PHP_OPTION_METADATA(OTEL_PHP_EARLY_RINIT_MODULES, OptionMetadata::type::string, false),
         BUILD_OTEL_PHP_OPTION_METADATA(OTEL_PHP_LOG_FILE, OptionMetadata::type::string, false),
         BUILD_OTEL_PHP_OPTION_METADATA(OTEL_PHP_LOG_LEVEL, OptionMetadata::type::loglevel, false),
         BUILD_OTEL_PHP_OPTION_METADATA(OTEL_PHP_LOG_LEVEL_FILE, OptionMetadata::type::loglevel, false),

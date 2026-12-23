@@ -23,6 +23,7 @@
 #include "ModuleFunctions.h"
 #include "PhpBridge.h"
 #include "PhpBridgeInterface.h"
+#include "EarlyModuleRinit.h"
 #include "Hooking.h"
 #include "RequestScope.h"
 #include "ResourceDetector.h"
@@ -38,6 +39,10 @@ ZEND_DECLARE_MODULE_GLOBALS( opentelemetry_distro )
 #endif
 
 PHP_RINIT_FUNCTION(opentelemetry_distro) {
+    if (opentelemetry::php::EarlyModuleRinit::getInstance().run() == FAILURE) {
+        return FAILURE;
+    }
+
     OTEL_G(globals)->requestScope_->onRequestInit();
 
     // Install inferred spans hooks if enabled (handles remote config enabling after MINIT)
@@ -202,6 +207,7 @@ PHP_MINIT_FUNCTION(opentelemetry_distro) {
 }
 
 PHP_MSHUTDOWN_FUNCTION(opentelemetry_distro) {
+    opentelemetry::php::EarlyModuleRinit::getInstance().reset();
     opentelemetry::php::moduleShutdown(type, module_number);
     return SUCCESS;
 }
